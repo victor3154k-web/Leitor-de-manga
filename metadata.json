@@ -1,0 +1,6 @@
+{
+  "name": "Leitor ZIP",
+  "description": "Leitor nativo de livros em ficheiros ZIP com imagens WebP, suporte a senha, pastas SAF e modo de ecrã inteiro imersivo.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

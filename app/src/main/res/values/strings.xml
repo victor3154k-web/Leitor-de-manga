@@ -1,0 +1,161 @@
+<resources>
+    <string name="app_name">Leitor ZIP</string>
+    <string name="brand_eyebrow">LEITOR ZIP</string>
+
+    <!-- Navigation -->
+    <string name="nav_books">Biblioteca</string>
+    <string name="nav_folders">Pastas</string>
+    <string name="nav_favorites">Favoritos</string>
+
+    <!-- Header & Actions -->
+    <string name="books_count_zero">0 livros</string>
+    <string name="books_count_one">1 livro</string>
+    <string name="books_count_many">%1$d livros</string>
+    <string name="books_with_covers">%1$s • %2$d com capa</string>
+    <string name="folders_count_zero">0 pastas</string>
+    <string name="folders_count_one">1 pasta</string>
+    <string name="folders_count_many">%1$d pastas</string>
+    <string name="favorites_count_zero">0 favoritos</string>
+    <string name="favorites_count_one">1 favorito</string>
+    <string name="favorites_count_many">%1$d favoritos</string>
+
+    <string name="action_open_file">Abrir ZIP</string>
+    <string name="action_open_file_full">Abrir ficheiro ZIP</string>
+    <string name="action_scan_zips">Varrer ZIPs</string>
+    <string name="action_choose_folder">Pasta</string>
+    <string name="action_choose_folder_full">Escolher pasta</string>
+    <string name="action_toggle_view">Alternar grelha ou lista</string>
+    <string name="action_refresh">Varrer e atualizar biblioteca</string>
+    <string name="action_search">Pesquisar</string>
+    <string name="action_history">Histórico</string>
+    <string name="action_sort">Ordenar</string>
+    <string name="action_settings">Definições</string>
+    <string name="action_back">Voltar</string>
+    <string name="action_clear">Limpar</string>
+    <string name="action_close">Fechar</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_unlock">Desbloquear</string>
+    <string name="action_remove">Remover</string>
+    <string name="action_open">Abrir</string>
+    <string name="action_info">Informações</string>
+    <string name="action_favorite_add">Adicionar aos favoritos</string>
+    <string name="action_favorite_remove">Remover dos favoritos</string>
+    <string name="action_more_options">Mais opções</string>
+
+    <!-- Empty States -->
+    <string name="empty_books_title">Sua estante está vazia</string>
+    <string name="empty_books_desc">Abra um ficheiro .zip com imagens .webp ou toque em Varrer ZIPs para ler todos os livros do dispositivo e gerar as capas automaticamente.</string>
+    <string name="empty_folders_title">Permissão necessária</string>
+    <string name="empty_folders_desc">Conceda acesso a todos os ficheiros para o app listar automaticamente todas as pastas com livros .zip e criar as miniaturas.</string>
+    <string name="empty_folder_detail_title">Nenhum ZIP com imagens</string>
+    <string name="empty_folder_detail_desc">Esta pasta não contém ficheiros .zip com imagens .webp. Experimente varrer novamente.</string>
+    <string name="empty_favorites_title">Sem favoritos</string>
+    <string name="empty_favorites_desc">Toque na estrela em qualquer livro para o destacar nesta coleção.</string>
+    <string name="empty_search_title">Sem resultados</string>
+    <string name="empty_search_desc">Nenhum livro corresponde à sua pesquisa.</string>
+
+    <!-- Storage Permission Dialog -->
+    <string name="permission_folder_title">Acesso a todos os ficheiros</string>
+    <string name="permission_folder_desc">Para encontrar automaticamente todos os ficheiros .zip com imagens .webp e gerar as capas no dispositivo, conceda a permissão de acesso a todos os ficheiros nas definições do sistema.</string>
+    <string name="permission_folder_allow">Permitir acesso</string>
+    <string name="permission_folder_later">Agora não</string>
+    <string name="action_grant_permission">Permitir acesso</string>
+    <string name="settings_about_text">Leitor ZIP v1.2 • Varredura completa de ZIPs com capas automáticas.</string>
+
+    <!-- Search -->
+    <string name="search_hint">Pesquisar livros…</string>
+
+    <!-- Sort -->
+    <string name="sort_title">Ordenar por</string>
+    <string name="sort_recent">Lidos recentemente</string>
+    <string name="sort_name_asc">Nome (A–Z)</string>
+    <string name="sort_name_desc">Nome (Z–A)</string>
+    <string name="sort_added">Adicionados recentemente</string>
+    <string name="sort_pages">Mais páginas</string>
+    <string name="sort_progress">Progresso de leitura</string>
+
+    <!-- History -->
+    <string name="history_title">Histórico de leitura</string>
+    <string name="history_empty">Ainda não abriu nenhum livro.</string>
+    <string name="history_clear">Limpar histórico</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Definições</string>
+    <string name="settings_section_reader">Leitor</string>
+    <string name="settings_reading_direction">Direção de leitura</string>
+    <string name="settings_ltr">Esquerda para direita</string>
+    <string name="settings_rtl">Direita para esquerda (Mangá)</string>
+    <string name="settings_tap_edges">Tocar nas bordas para virar página</string>
+    <string name="settings_keep_screen_on">Manter ecrã ligado ao ler</string>
+    <string name="settings_reader_bg">Fundo do leitor</string>
+    <string name="settings_bg_black">Preto puro (#000000)</string>
+    <string name="settings_bg_dark_gray">Grafite escuro (#141418)</string>
+
+    <string name="settings_section_passwords">Senhas guardadas</string>
+    <string name="settings_passwords_file_hint">Guardadas em ficheiro de texto na pasta data da app (senhas.txt). Usadas automaticamente para desbloquear ZIPs e criar miniaturas.</string>
+    <string name="settings_passwords_count_zero">Nenhuma senha guardada</string>
+    <string name="settings_passwords_count_one">1 senha guardada</string>
+    <string name="settings_passwords_count_many">%1$d senhas guardadas</string>
+    <string name="settings_passwords_clear">Apagar todas as senhas</string>
+    <string name="settings_passwords_cleared">Ficheiro de senhas limpo.</string>
+    <string name="settings_password_removed">Senha removida.</string>
+
+    <string name="settings_section_storage">Varredura e cache</string>
+    <string name="settings_rescan_all">Varrer ZIPs e recriar capas</string>
+    <string name="settings_rescan_desc">Procura imagens .webp nos ZIPs e atualiza as miniaturas</string>
+    <string name="settings_clear_cache">Limpar cache de capas e temporários</string>
+    <string name="settings_cache_size">Espaço usado: %1$s</string>
+    <string name="settings_cache_cleared">Cache limpa com sucesso.</string>
+    <string name="settings_section_about">Acerca</string>
+
+    <!-- Password Dialog -->
+    <string name="password_title">ZIP protegido</string>
+    <string name="password_desc">Introduza a senha para desbloquear “%1$s”. Ela será guardada no ficheiro de senhas na pasta data para não precisar de digitar novamente.</string>
+    <string name="password_label">Senha</string>
+    <string name="password_show">Mostrar senha</string>
+    <string name="password_wrong">Senha incorreta. Tente novamente.</string>
+    <string name="password_checking">A verificar senha…</string>
+
+    <!-- Book Info -->
+    <string name="info_title">Informações do livro</string>
+    <string name="info_pages">Páginas WebP</string>
+    <string name="info_progress">Última página lida</string>
+    <string name="info_size">Tamanho do ficheiro</string>
+    <string name="info_encrypted">Protegido por senha</string>
+    <string name="info_yes">Sim</string>
+    <string name="info_no">Não</string>
+    <string name="book_encrypted_label">Protegido</string>
+    <string name="book_page_progress">Pág. %1$d de %2$d</string>
+    <string name="book_page_single">%1$d pág.</string>
+    <string name="book_unopened">Por ler</string>
+    <string name="book_locked_subtitle">Requer senha</string>
+
+    <!-- Scan -->
+    <string name="scan_progress_label">A varrer %1$d/%2$d: %3$s</string>
+    <string name="scan_done_message">Varredura concluída: %1$d ZIPs, %2$d capas geradas.</string>
+
+    <!-- Reader -->
+    <string name="reader_prev_page">Página anterior</string>
+    <string name="reader_next_page">Próxima página</string>
+    <string name="reader_fullscreen_enter">Ecrã inteiro</string>
+    <string name="reader_fullscreen_exit">Sair do ecrã inteiro</string>
+    <string name="reader_page_counter">%1$d / %2$d</string>
+    <string name="reader_loading_book">A preparar ficheiro…</string>
+    <string name="reader_loading_page">A carregar página…</string>
+    <string name="reader_page_error">Não foi possível carregar esta página.</string>
+    <string name="reader_back_to_library">Voltar à biblioteca</string>
+    <string name="reader_cd_page">Página %1$d de %2$d</string>
+
+    <!-- Errors -->
+    <string name="error_zip_corrupted">Este ficheiro ZIP está corrompido ou não é válido.</string>
+    <string name="error_no_webp">Este ficheiro ZIP não contém imagens .webp.</string>
+    <string name="error_no_space">Espaço insuficiente no dispositivo para copiar e abrir este ficheiro.</string>
+    <string name="error_file_access">Não foi possível aceder ao ficheiro. Verifique se ainda existe.</string>
+    <string name="error_folder_access">Não foi possível aceder à pasta selecionada.</string>
+    <string name="error_generic">Ocorreu um erro ao abrir o ficheiro: %1$s</string>
+    <string name="msg_book_removed">Livro removido da biblioteca.</string>
+    <string name="msg_folder_added">Pasta adicionada: %1$d ZIPs encontrados, %2$d capas criadas.</string>
+    <string name="msg_folder_removed">Pasta removida da lista.</string>
+    <string name="msg_library_refreshed">Biblioteca atualizada.</string>
+    <string name="msg_history_cleared">Histórico limpo.</string>
+</resources>
