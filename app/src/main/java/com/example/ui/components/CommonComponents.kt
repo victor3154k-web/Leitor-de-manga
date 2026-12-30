@@ -848,3 +848,140 @@ fun buildBookSubtitle(book: BookEntity): String {
       stringResource(R.string.book_unopened)
   }
 }
+
+@Composable
+fun ContinueReadingCard(
+  book: BookEntity,
+  onContinue: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val progressFraction =
+    if (book.pageCount > 1) {
+      ((book.lastPageIndex + 1).toFloat() / book.pageCount.toFloat()).coerceIn(0f, 1f)
+    } else {
+      0f
+    }
+
+  Surface(
+    onClick = onContinue,
+    shape = RoundedCornerShape(18.dp),
+    color = SurfaceCardElevated,
+    border = BorderStroke(1.dp, BorderStrong),
+    modifier = modifier.fillMaxWidth().testTag("continue_reading_card"),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      CoverThumbnail(
+        coverPath = book.coverPath,
+        isEncrypted = book.isEncrypted,
+        contentDescription = book.displayName,
+        modifier = Modifier.width(52.dp).height(72.dp).clip(RoundedCornerShape(10.dp)),
+      )
+      Spacer(modifier = Modifier.width(12.dp))
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = stringResource(R.string.continue_reading_label).uppercase(),
+          style = MaterialTheme.typography.labelSmall,
+          color = AccentSilver,
+          fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+          text = book.displayName,
+          style = MaterialTheme.typography.titleMedium,
+          color = TextPrimary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+          text = stringResource(R.string.book_page_progress, book.lastPageIndex + 1, book.pageCount),
+          style = MaterialTheme.typography.labelMedium,
+          color = TextSecondary,
+        )
+        if (progressFraction > 0f) {
+          Spacer(modifier = Modifier.height(6.dp))
+          Box(
+            modifier =
+              Modifier.fillMaxWidth()
+                .height(3.dp)
+                .clip(CircleShape)
+                .background(AccentContainer),
+          ) {
+            Box(
+              modifier =
+                Modifier.fillMaxWidth(progressFraction)
+                  .height(3.dp)
+                  .clip(CircleShape)
+                  .background(AccentWhite),
+            )
+          }
+        }
+      }
+      Spacer(modifier = Modifier.width(10.dp))
+      Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = AccentWhite,
+      ) {
+        Text(
+          text = stringResource(R.string.continue_reading_cta),
+          style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+          color = TextOnAccent,
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+fun LimitedAccessBanner(
+  onGrantAccess: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    shape = RoundedCornerShape(14.dp),
+    color = SurfaceCardSubtle,
+    border = BorderStroke(1.dp, BorderSubtle),
+    modifier = modifier.fillMaxWidth().testTag("limited_access_banner"),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = stringResource(R.string.limited_access_title),
+          style = MaterialTheme.typography.labelLarge,
+          color = TextPrimary,
+        )
+        Text(
+          text = stringResource(R.string.limited_access_desc),
+          style = MaterialTheme.typography.bodySmall,
+          color = TextSecondary,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      Spacer(modifier = Modifier.width(8.dp))
+      Surface(
+        onClick = onGrantAccess,
+        shape = RoundedCornerShape(10.dp),
+        color = SurfaceCardElevated,
+        border = BorderStroke(1.dp, BorderStrong),
+        modifier = Modifier.height(48.dp).testTag("limited_access_grant_button"),
+      ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+          Text(
+            text = stringResource(R.string.limited_access_action),
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = AccentWhite,
+          )
+        }
+      }
+    }
+  }
+}
+

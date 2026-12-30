@@ -77,6 +77,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -110,8 +111,10 @@ import com.example.ui.LibraryUiState
 import com.example.ui.components.ActionPillButton
 import com.example.ui.components.BookGridCard
 import com.example.ui.components.BookListCard
+import com.example.ui.components.ContinueReadingCard
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.FolderCard
+import com.example.ui.components.LimitedAccessBanner
 import com.example.ui.theme.AccentContainer
 import com.example.ui.theme.AccentSilver
 import com.example.ui.theme.AccentWhite
@@ -446,6 +449,7 @@ fun ActionPillsRow(
 private fun ScanProgressBanner(
   isRefreshing: Boolean,
   scanProgress: ScanProgress?,
+  onCancelScan: () -> Unit,
 ) {
   AnimatedVisibility(visible = isRefreshing) {
     Column(
@@ -455,23 +459,38 @@ private fun ScanProgressBanner(
           .padding(bottom = 10.dp)
           .clip(RoundedCornerShape(12.dp))
           .background(SurfaceCard)
-          .padding(horizontal = 14.dp, vertical = 10.dp),
+          .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 10.dp),
     ) {
-      if (scanProgress != null) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
         Text(
           text =
-            stringResource(
-              R.string.scan_progress_label,
-              scanProgress.current,
-              scanProgress.total,
-              scanProgress.currentName,
-            ),
+            if (scanProgress != null) {
+              stringResource(
+                R.string.scan_progress_label,
+                scanProgress.current,
+                scanProgress.total,
+                scanProgress.currentName,
+              )
+            } else {
+              stringResource(R.string.reader_loading_book)
+            },
           style = MaterialTheme.typography.labelMedium,
           color = TextPrimary,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
         )
-        Spacer(modifier = Modifier.height(6.dp))
+        TextButton(
+          onClick = onCancelScan,
+          modifier = Modifier.testTag("cancel_scan_button"),
+        ) {
+          Text(stringResource(R.string.action_cancel), color = AccentSilver)
+        }
+      }
+      if (scanProgress != null) {
         LinearProgressIndicator(
           progress = {
             if (scanProgress.total > 0) {
@@ -480,13 +499,13 @@ private fun ScanProgressBanner(
               0f
             }
           },
-          modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
+          modifier = Modifier.fillMaxWidth().padding(end = 8.dp).height(3.dp).clip(CircleShape),
           color = AccentWhite,
           trackColor = AccentContainer,
         )
       } else {
         LinearProgressIndicator(
-          modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
+          modifier = Modifier.fillMaxWidth().padding(end = 8.dp).height(3.dp).clip(CircleShape),
           color = AccentWhite,
           trackColor = AccentContainer,
         )
@@ -502,6 +521,7 @@ fun BooksCollectionContent(
   columnsCount: Int,
   isRefreshing: Boolean,
   scanProgress: ScanProgress?,
+  onCancelScan: () -> Unit,
   emptyTitle: String,
   emptyDesc: String,
   emptyIcon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -514,9 +534,31 @@ fun BooksCollectionContent(
   onShowInfo: (BookEntity) -> Unit,
   onRemoveBook: (BookEntity) -> Unit,
   modifier: Modifier = Modifier,
+  continueReadingBook: BookEntity? = null,
+  showLimitedAccessBanner: Boolean = false,
+  onGrantAccessClick: (() -> Unit)? = null,
 ) {
   Column(modifier = modifier.fillMaxSize()) {
-    ScanProgressBanner(isRefreshing = isRefreshing, scanProgress = scanProgress)
+    ScanProgressBanner(
+      isRefreshing = isRefreshing,
+      scanProgress = scanProgress,
+      onCancelScan = onCancelScan,
+    )
+
+    if (showLimitedAccessBanner && onGrantAccessClick != null) {
+      LimitedAccessBanner(
+        onGrantAccess = onGrantAccessClick,
+        modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp),
+      )
+    }
+
+    if (continueReadingBook != null) {
+      ContinueReadingCard(
+        book = continueReadingBook,
+        onContinue = { onOpenBook(continueReadingBook) },
+        modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp),
+      )
+    }
 
     if (books.isEmpty()) {
       Box(
@@ -579,6 +621,7 @@ fun FoldersTabContent(
   onCloseFolder: () -> Unit,
   onRemoveFolder: (FolderEntity) -> Unit,
   onRequestFolderPermission: () -> Unit,
+  onCancelScan: () -> Unit,
   onOpenFile: () -> Unit,
   onOpenBook: (BookEntity) -> Unit,
   onToggleFavorite: (BookEntity) -> Unit,
@@ -594,6 +637,7 @@ fun FoldersTabContent(
       columnsCount = gridColumns,
       isRefreshing = state.isRefreshing,
       scanProgress = state.scanProgress,
+      onCancelScan = onCancelScan,
       emptyTitle =
         if (state.searchQuery.isNotBlank()) stringResource(R.string.empty_search_title)
         else stringResource(R.string.empty_folder_detail_title),
@@ -615,7 +659,11 @@ fun FoldersTabContent(
   }
 
   Column(modifier = modifier.fillMaxSize()) {
-    ScanProgressBanner(isRefreshing = state.isRefreshing, scanProgress = state.scanProgress)
+    ScanProgressBanner(
+      isRefreshing = state.isRefreshing,
+      scanProgress = state.scanProgress,
+      onCancelScan = onCancelScan,
+    )
 
     if (state.folders.isEmpty()) {
       Box(

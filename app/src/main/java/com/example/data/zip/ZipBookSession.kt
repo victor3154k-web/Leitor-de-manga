@@ -2,16 +2,25 @@ package com.example.data.zip
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.os.Build
 import android.util.LruCache
 import com.example.data.model.ZipError
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.exception.ZipException
@@ -23,25 +32,37 @@ sealed interface PageLoadResult {
 }
 
 /**
- * Owns a temporary cached copy of a ZIP file and decodes .webp pages on demand via zip4j.
- * Passwords live exclusively in memory as a CharArray and are zeroed out on [close].
- * The cached ZIP file is always deleted when [close] is called.
+ * Owns a single opened ZIP archive (either direct local file with zero copy, or a
+ * signature-keyed cached copy of a content:// URI) and decodes multi-format image
+ * pages (.webp, .jpg, .jpeg, .png, .avif) on demand via zip4j.
+ *
+ * Uses bounded memory LRU caching, a decode semaphore to avoid OOM from parallel
+ * huge decodes, and cancelable prefetch jobs.
  */
 class ZipBookSession(
   val bookUri: String,
   val displayName: String,
-  private val cachedFile: File,
+  private val backingFile: File,
   private val zipFile: ZipFile,
   val pageHeaders: List<FileHeader>,
   val isEncrypted: Boolean,
+  val fileSizeBytes: Long = backingFile.length(),
+  val lastModified: Long = 0L,
+  val contentSignature: String? = null,
+  private val deleteBackingFileOnClose: Boolean = true,
+  private val onCloseReleased: ((File) -> Unit)? = null,
   passwordChars: CharArray? = null,
 ) : Closeable {
 
   private val closed = AtomicBoolean(false)
   private val zipMutex = Mutex()
   private var activePassword: CharArray? = passwordChars?.copyOf()
+  private val prefetchJobs = ConcurrentHashMap<Int, Job>()
 
   private val bitmapCache: LruCache<Int, Bitmap>
+
+  val imageFormatsSummary: String =
+    NaturalOrderComparator.summarizeFormats(pageHeaders.map { it.fileName })
 
   init {
     val maxMemoryKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt()
@@ -55,14 +76,51 @@ class ZipBookSession(
   val pageCount: Int
     get() = pageHeaders.size
 
+  fun isClosed(): Boolean = closed.get()
+
   fun getCachedPage(index: Int): Bitmap? {
     if (closed.get()) return null
     return synchronized(bitmapCache) { bitmapCache.get(index) }
   }
 
+  fun cancelPrefetchOutside(keepRange: IntRange) {
+    val iter = prefetchJobs.entries.iterator()
+    while (iter.hasNext()) {
+      val (page, job) = iter.next()
+      if (page !in keepRange) {
+        job.cancel()
+        iter.remove()
+      }
+    }
+  }
+
+  fun prefetchPages(scope: CoroutineScope, centerPage: Int, radius: Int = 1) {
+    if (closed.get() || pageHeaders.isEmpty()) return
+    val start = (centerPage - radius).coerceAtLeast(0)
+    val end = (centerPage + radius).coerceAtMost(pageHeaders.lastIndex)
+    cancelPrefetchOutside(start..end)
+
+    for (page in start..end) {
+      if (page == centerPage) continue
+      if (getCachedPage(page) != null) continue
+      if (prefetchJobs[page]?.isActive == true) continue
+      val job =
+        scope.launch(Dispatchers.IO) {
+          loadPage(page)
+        }
+      prefetchJobs[page] = job
+    }
+  }
+
+  fun trimMemory() {
+    synchronized(bitmapCache) {
+      bitmapCache.trimToSize(bitmapCache.maxSize() / 2)
+    }
+  }
+
   /**
    * Attempts to unlock the encrypted ZIP using [candidatePassword].
-   * Does not persist the password. Returns null on success or a [ZipError] on failure.
+   * Keeps the password solely in memory as a CharArray and zeros it on [close].
    */
   suspend fun verifyAndSetPassword(candidatePassword: CharArray): ZipError? =
     withContext(Dispatchers.IO) {
@@ -72,13 +130,18 @@ class ZipBookSession(
         try {
           zipFile.setPassword(localCopy)
           val probeHeader = pageHeaders.firstOrNull { it.isEncrypted } ?: pageHeaders.firstOrNull()
-            ?: return@withLock ZipError.NoWebpImages
+            ?: return@withLock ZipError.NoSupportedImages
 
+          val format = NaturalOrderComparator.detectImageFormat(probeHeader.fileName)
           val bytes = readEntryBytes(probeHeader)
-          // Verify actual image header to avoid ZipCrypto 1/256 false-positive checks
-          val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-          BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-          if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+          if (bytes.isEmpty()) {
+            localCopy.fill('\u0000')
+            return@withLock ZipError.WrongPassword
+          }
+
+          // Check image signature/bounds to catch ZipCrypto 1/256 false positives
+          val isValid = hasValidImageHeader(bytes, format)
+          if (!isValid) {
             localCopy.fill('\u0000')
             return@withLock ZipError.WrongPassword
           }
@@ -110,19 +173,21 @@ class ZipBookSession(
   suspend fun extractFirstPageThumbnail(maxDimensionPx: Int = 420): Bitmap? =
     withContext(Dispatchers.IO) {
       if (closed.get()) return@withContext null
-      zipMutex.withLock {
-        if (closed.get()) return@withLock null
-        val firstHeader = pageHeaders.firstOrNull() ?: return@withLock null
-        try {
-          if (firstHeader.isEncrypted) {
-            val pwd = activePassword
-            if (pwd == null || pwd.isEmpty()) return@withLock null
-            zipFile.setPassword(pwd)
+      decodeSemaphore.withPermit {
+        zipMutex.withLock {
+          if (closed.get()) return@withLock null
+          val firstHeader = pageHeaders.firstOrNull() ?: return@withLock null
+          try {
+            if (firstHeader.isEncrypted) {
+              val pwd = activePassword
+              if (pwd == null || pwd.isEmpty()) return@withLock null
+              zipFile.setPassword(pwd)
+            }
+            val bytes = readEntryBytes(firstHeader)
+            decodeSampledBitmap(bytes, maxDimensionPx)
+          } catch (_: Exception) {
+            null
           }
-          val bytes = readEntryBytes(firstHeader)
-          decodeSampledBitmap(bytes, maxDimensionPx)
-        } catch (_: Exception) {
-          null
         }
       }
     }
@@ -140,49 +205,61 @@ class ZipBookSession(
         }
       }
 
-      zipMutex.withLock {
-        if (closed.get()) return@withLock PageLoadResult.Failure(ZipError.FileNotAccessible)
-        synchronized(bitmapCache) { bitmapCache.get(index) }?.let { cached ->
-          if (!cached.isRecycled) return@withLock PageLoadResult.Success(cached)
-        }
-
+      decodeSemaphore.withPermit {
+        if (closed.get()) return@withPermit PageLoadResult.Failure(ZipError.FileNotAccessible)
         val header = pageHeaders[index]
-        try {
-          if (header.isEncrypted) {
-            val pwd = activePassword
-            if (pwd == null || pwd.isEmpty()) {
-              return@withLock PageLoadResult.Failure(ZipError.WrongPassword)
-            }
-            zipFile.setPassword(pwd)
-          }
+        val format = NaturalOrderComparator.detectImageFormat(header.fileName) ?: "DESCONHECIDO"
 
-          val bytes = readEntryBytes(header)
-          val bitmap = decodeSampledBitmap(bytes, maxDimensionPx)
-            ?: return@withLock PageLoadResult.Failure(
-              if (header.isEncrypted) ZipError.WrongPassword else ZipError.CorruptedZip
-            )
+        val bytes =
+          zipMutex.withLock {
+            if (closed.get()) return@withLock null
+            synchronized(bitmapCache) { bitmapCache.get(index) }?.let { cached ->
+              if (!cached.isRecycled) return@withPermit PageLoadResult.Success(cached)
+            }
+
+            try {
+              if (header.isEncrypted) {
+                val pwd = activePassword
+                if (pwd == null || pwd.isEmpty()) {
+                  return@withPermit PageLoadResult.Failure(ZipError.WrongPassword)
+                }
+                zipFile.setPassword(pwd)
+              }
+              readEntryBytes(header)
+            } catch (e: ZipException) {
+              return@withPermit PageLoadResult.Failure(
+                if (isWrongPasswordException(e)) ZipError.WrongPassword else ZipError.CorruptedZip
+              )
+            } catch (e: IOException) {
+              return@withPermit PageLoadResult.Failure(
+                if (header.isEncrypted && isLikelyPasswordMessage(e.message)) ZipError.WrongPassword
+                else ZipError.CorruptedZip
+              )
+            }
+          } ?: return@withPermit PageLoadResult.Failure(ZipError.FileNotAccessible)
+
+        try {
+          if (format == "AVIF" && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return@withPermit PageLoadResult.Failure(ZipError.UnsupportedFormat("AVIF"))
+          }
+          val bitmap =
+            decodeSampledBitmap(bytes, maxDimensionPx)
+              ?: return@withPermit PageLoadResult.Failure(
+                when {
+                  format == "AVIF" -> ZipError.UnsupportedFormat("AVIF")
+                  header.isEncrypted -> ZipError.WrongPassword
+                  else -> ZipError.UnsupportedFormat(format)
+                }
+              )
 
           if (!closed.get()) {
             synchronized(bitmapCache) { bitmapCache.put(index, bitmap) }
           }
           PageLoadResult.Success(bitmap)
-        } catch (e: ZipException) {
-          if (isWrongPasswordException(e)) {
-            PageLoadResult.Failure(ZipError.WrongPassword)
-          } else {
-            PageLoadResult.Failure(ZipError.CorruptedZip)
-          }
-        } catch (e: IOException) {
-          if (header.isEncrypted && isLikelyPasswordMessage(e.message)) {
-            PageLoadResult.Failure(ZipError.WrongPassword)
-          } else {
-            PageLoadResult.Failure(ZipError.CorruptedZip)
-          }
         } catch (_: OutOfMemoryError) {
           synchronized(bitmapCache) { bitmapCache.evictAll() }
           try {
-            val fallbackBytes = readEntryBytes(header)
-            val fallback = decodeSampledBitmap(fallbackBytes, 1280)
+            val fallback = decodeSampledBitmap(bytes, 1280)
             if (fallback != null) {
               PageLoadResult.Success(fallback)
             } else {
@@ -196,6 +273,9 @@ class ZipBookSession(
     }
 
   private fun readEntryBytes(header: FileHeader): ByteArray {
+    if (header.uncompressedSize > MAX_UNCOMPRESSED_ENTRY_BYTES) {
+      throw IOException("Imagem demasiado grande para abrir em memória.")
+    }
     val estimatedSize =
       if (header.uncompressedSize in 1..(64L * 1024L * 1024L)) {
         header.uncompressedSize.toInt()
@@ -207,10 +287,9 @@ class ZipBookSession(
       val buffer = ByteArray(16 * 1024)
       var read = input.read(buffer)
       var total = 0L
-      val maxBytes = 80L * 1024L * 1024L
       while (read != -1) {
         total += read
-        if (total > maxBytes) {
+        if (total > MAX_UNCOMPRESSED_ENTRY_BYTES) {
           throw IOException("Imagem demasiado grande para abrir em memória.")
         }
         output.write(buffer, 0, read)
@@ -222,6 +301,8 @@ class ZipBookSession(
 
   override fun close() {
     if (!closed.compareAndSet(false, true)) return
+    prefetchJobs.values.forEach { it.cancel() }
+    prefetchJobs.clear()
     activePassword?.fill('\u0000')
     activePassword = null
     synchronized(bitmapCache) { bitmapCache.evictAll() }
@@ -230,36 +311,77 @@ class ZipBookSession(
     } catch (_: Exception) {
       // Ignored during cleanup
     }
-    try {
-      if (cachedFile.exists()) {
-        cachedFile.delete()
+    onCloseReleased?.invoke(backingFile)
+    if (deleteBackingFileOnClose) {
+      try {
+        if (backingFile.exists()) {
+          backingFile.delete()
+        }
+      } catch (_: Exception) {
+        // Ignored during cleanup
       }
-    } catch (_: Exception) {
-      // Ignored during cleanup
     }
   }
 
   companion object {
+    const val MAX_UNCOMPRESSED_ENTRY_BYTES = 80L * 1024L * 1024L
+
+    /** Caps simultaneous heavy image decodes across the app to prevent OOM spikes. */
+    private val decodeSemaphore = Semaphore(permits = 2)
+
+    fun hasValidImageHeader(bytes: ByteArray, format: String?): Boolean {
+      if (bytes.size < 12) return false
+      val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+      if (bounds.outWidth > 0 && bounds.outHeight > 0) return true
+
+      // Fallback magic-byte check for AVIF on older API levels where BitmapFactory can't decode
+      if (format == "AVIF" && bytes.size >= 12) {
+        val box = String(bytes, 4, 8, Charsets.US_ASCII)
+        return box == "ftypavif" || box == "ftypavis" || box == "ftypmif1"
+      }
+      return false
+    }
+
     fun decodeSampledBitmap(bytes: ByteArray, maxDimensionPx: Int): Bitmap? {
       if (bytes.isEmpty()) return null
       val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
       BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
       val width = bounds.outWidth
       val height = bounds.outHeight
-      if (width <= 0 || height <= 0) return null
 
-      var sampleSize = 1
-      val largest = maxOf(width, height)
-      while (largest / (sampleSize * 2) >= maxDimensionPx) {
-        sampleSize *= 2
+      if (width > 0 && height > 0) {
+        var sampleSize = 1
+        val largest = maxOf(width, height)
+        while (largest / (sampleSize * 2) >= maxDimensionPx) {
+          sampleSize *= 2
+        }
+        val opts =
+          BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+          }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
       }
 
-      val opts =
-        BitmapFactory.Options().apply {
-          inSampleSize = sampleSize
-          inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-      return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+      // Use ImageDecoder on API 31+ for AVIF or tricky formats that BitmapFactory bounds missed
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        return runCatching {
+          val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+          ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val w = info.size.width
+            val h = info.size.height
+            val largest = maxOf(w, h)
+            if (largest > maxDimensionPx && largest > 0) {
+              val ratio = maxDimensionPx.toFloat() / largest.toFloat()
+              decoder.setTargetSize((w * ratio).toInt().coerceAtLeast(1), (h * ratio).toInt().coerceAtLeast(1))
+            }
+          }
+        }.getOrNull()
+      }
+
+      return null
     }
 
     fun isWrongPasswordException(e: ZipException): Boolean {

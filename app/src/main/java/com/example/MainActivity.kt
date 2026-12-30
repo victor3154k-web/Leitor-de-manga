@@ -11,9 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.activity.viewModels
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -55,15 +53,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.AppTab
 import com.example.ui.LibraryViewModel
 import com.example.ui.components.BookInfoDialog
 import com.example.ui.components.ErrorAlertDialog
+import com.example.ui.components.ExportPasswordsConfirmDialog
 import com.example.ui.components.FolderPermissionDialog
 import com.example.ui.components.HistoryBottomSheet
+import com.example.ui.components.ImportPasswordsPreviewDialog
+import com.example.ui.components.LegacyMigrationDialog
 import com.example.ui.components.PasswordUnlockDialog
+import com.example.ui.components.PublicPlaintextConfirmDialog
 import com.example.ui.components.SettingsBottomSheet
 import com.example.ui.components.SortBottomSheet
 import com.example.ui.screens.ActionPillsRow
@@ -81,19 +85,28 @@ import com.example.ui.theme.SurfaceCardElevated
 import com.example.ui.theme.TextPrimary
 
 class MainActivity : ComponentActivity() {
+  private val libraryViewModel: LibraryViewModel by viewModels()
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
     setContent {
       LeitorZipTheme {
-        LeitorZipApp()
+        LeitorZipApp(viewModel = libraryViewModel)
       }
+    }
+  }
+
+  override fun onTrimMemory(level: Int) {
+    super.onTrimMemory(level)
+    if (level >= TRIM_MEMORY_UI_HIDDEN) {
+      libraryViewModel.onTrimMemory()
     }
   }
 }
 
 @Composable
-private fun LeitorZipApp(viewModel: LibraryViewModel = viewModel()) {
+private fun LeitorZipApp(viewModel: LibraryViewModel) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val passwordPrompt by viewModel.passwordPrompt.collectAsStateWithLifecycle()
   val activeReader by viewModel.activeReader.collectAsStateWithLifecycle()
@@ -112,22 +125,53 @@ private fun LeitorZipApp(viewModel: LibraryViewModel = viewModel()) {
       }
     }
 
+  val publicPasswordTreeLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { uri: Uri? ->
+      if (uri != null) {
+        viewModel.handlePickedPublicPasswordTree(uri)
+      }
+    }
+
+  val importPasswordsLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+      if (uri != null) {
+        viewModel.previewPasswordImport(uri)
+      }
+    }
+
+  val exportPasswordsLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri: Uri? ->
+      if (uri != null) {
+        viewModel.exportPasswords(uri)
+      }
+    }
+
   val readPermissionLauncher =
     rememberLauncherForActivityResult(
       contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
       if (granted) {
         viewModel.onAllFilesPermissionGranted()
+      } else {
+        viewModel.refreshPermissionState()
       }
     }
 
-  // Re-check all-files permission when returning from Android Settings and start scan automatically
   DisposableEffect(lifecycleOwner) {
     val observer = LifecycleEventObserver { _, event ->
-      if (event == Lifecycle.Event.ON_RESUME && waitingForAllFilesPermission) {
-        waitingForAllFilesPermission = false
-        if (LibraryViewModel.hasAllFilesPermission(context)) {
-          viewModel.onAllFilesPermissionGranted()
+      if (event == Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshPermissionState()
+        if (waitingForAllFilesPermission) {
+          waitingForAllFilesPermission = false
+          if (LibraryViewModel.hasAllFilesPermission(context)) {
+            viewModel.onAllFilesPermissionGranted()
+          }
         }
       }
     }
@@ -170,6 +214,12 @@ private fun LeitorZipApp(viewModel: LibraryViewModel = viewModel()) {
     }
   }
 
+  LaunchedEffect(viewModel) {
+    viewModel.launchPublicTreePickerEvents.collect {
+      publicPasswordTreeLauncher.launch(null)
+    }
+  }
+
   Box(modifier = Modifier.fillMaxSize().background(ObsidianBg)) {
     val currentReader = activeReader
     if (currentReader != null) {
@@ -177,6 +227,9 @@ private fun LeitorZipApp(viewModel: LibraryViewModel = viewModel()) {
         reader = currentReader,
         settings = state.settings,
         onPageChanged = viewModel::onReaderPageChanged,
+        onSelectReadingMode = viewModel::updateReadingMode,
+        onSelectFitMode = viewModel::updateImageFitMode,
+        onToggleRtl = viewModel::updateReadingDirection,
         onToggleFavorite = viewModel::toggleCurrentReaderFavorite,
         onExit = viewModel::closeReader,
       )
@@ -250,6 +303,10 @@ private fun LeitorZipApp(viewModel: LibraryViewModel = viewModel()) {
                       columnsCount = gridColumns,
                       isRefreshing = state.isRefreshing,
                       scanProgress = state.scanProgress,
+                      onCancelScan = viewModel::cancelScan,
+                      continueReadingBook = state.continueReadingBook,
+                      showLimitedAccessBanner = !state.hasAllFilesAccess && state.books.isNotEmpty(),
+                      onGrantAccessClick = { viewModel.setFolderPermissionDialogVisible(true) },
                       emptyTitle =
                         if (state.searchQuery.isNotBlank()) stringResource(R.string.empty_search_title)
                         else stringResource(R.string.empty_books_title),
@@ -286,6 +343,7 @@ private fun LeitorZipApp(viewModel: LibraryViewModel = viewModel()) {
                       onCloseFolder = viewModel::closeFolderDetail,
                       onRemoveFolder = viewModel::removeFolder,
                       onRequestFolderPermission = { viewModel.setFolderPermissionDialogVisible(true) },
+                      onCancelScan = viewModel::cancelScan,
                       onOpenFile = launchOpenFile,
                       onOpenBook = viewModel::openBook,
                       onToggleFavorite = viewModel::toggleFavorite,
@@ -302,6 +360,7 @@ private fun LeitorZipApp(viewModel: LibraryViewModel = viewModel()) {
                       columnsCount = gridColumns,
                       isRefreshing = state.isRefreshing,
                       scanProgress = state.scanProgress,
+                      onCancelScan = viewModel::cancelScan,
                       emptyTitle =
                         if (state.searchQuery.isNotBlank()) stringResource(R.string.empty_search_title)
                         else stringResource(R.string.empty_favorites_title),
@@ -401,11 +460,19 @@ private fun LeitorZipApp(viewModel: LibraryViewModel = viewModel()) {
       settings = state.settings,
       cacheSizeBytes = state.cacheSizeBytes,
       savedPasswords = state.savedPasswords,
-      passwordFilePath = state.passwordFilePath,
+      passwordStatus = state.passwordStatus,
       onToggleRtl = viewModel::updateReadingDirection,
       onToggleTapEdges = viewModel::updateTapEdges,
       onToggleKeepScreenOn = viewModel::updateKeepScreenOn,
       onTogglePureBlackBg = viewModel::updatePureBlackReaderBg,
+      onSwitchToProtected = viewModel::switchToProtectedMode,
+      onRequestSwitchToPublic = viewModel::requestSwitchToPublicMode,
+      onChangePublicFolder = { publicPasswordTreeLauncher.launch(null) },
+      onUpdatePublicFileName = viewModel::updatePublicPasswordFileName,
+      onOpenLegacyMigration = viewModel::openLegacyMigrationDialog,
+      onResetKeystore = viewModel::resetCorruptedKeystore,
+      onImportPasswords = { importPasswordsLauncher.launch(arrayOf("text/plain", "*/*")) },
+      onRequestExportPasswords = viewModel::requestExportPasswords,
       onRescanAll = { viewModel.refreshLibrary(forceRegenerateCovers = true) },
       onRemovePassword = viewModel::removeSavedPassword,
       onClearPasswords = viewModel::clearSavedPasswords,
@@ -421,6 +488,39 @@ private fun LeitorZipApp(viewModel: LibraryViewModel = viewModel()) {
         launchAllFilesPermission()
       },
       onDismiss = { viewModel.setFolderPermissionDialogVisible(false) },
+    )
+  }
+
+  if (state.showPublicModeConfirmDialog) {
+    PublicPlaintextConfirmDialog(
+      onConfirm = viewModel::confirmEnablePublicModeAndPickFolder,
+      onDismiss = viewModel::cancelPublicModeConfirm,
+    )
+  }
+
+  if (state.showLegacyMigrationDialog) {
+    LegacyMigrationDialog(
+      legacyCount = state.passwordStatus.legacyFileCount,
+      onMigrate = viewModel::migrateLegacyPasswords,
+      onDismiss = viewModel::dismissLegacyMigrationDialog,
+    )
+  }
+
+  state.importPreview?.let { preview ->
+    ImportPasswordsPreviewDialog(
+      preview = preview,
+      onConfirm = viewModel::confirmPasswordImport,
+      onDismiss = viewModel::cancelPasswordImport,
+    )
+  }
+
+  if (state.showExportConfirmDialog) {
+    ExportPasswordsConfirmDialog(
+      onConfirm = {
+        viewModel.dismissExportConfirm()
+        exportPasswordsLauncher.launch(state.settings.publicPasswordFileName)
+      },
+      onDismiss = viewModel::dismissExportConfirm,
     )
   }
 

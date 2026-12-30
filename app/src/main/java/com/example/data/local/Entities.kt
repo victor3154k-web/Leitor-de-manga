@@ -14,6 +14,9 @@ data class BookEntity(
   val isEncrypted: Boolean = false,
   val coverPath: String? = null,
   val fileSizeBytes: Long = 0L,
+  val lastModified: Long = 0L,
+  val imageFormats: String = "",
+  val contentSignature: String? = null,
   val lastOpenedAt: Long = 0L,
   val addedAt: Long = System.currentTimeMillis(),
 )

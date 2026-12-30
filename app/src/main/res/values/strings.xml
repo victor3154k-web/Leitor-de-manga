@@ -34,21 +34,30 @@
     <string name="action_clear">Limpar</string>
     <string name="action_close">Fechar</string>
     <string name="action_cancel">Cancelar</string>
+    <string name="action_confirm">Confirmar</string>
     <string name="action_unlock">Desbloquear</string>
     <string name="action_remove">Remover</string>
     <string name="action_open">Abrir</string>
     <string name="action_info">Informações</string>
+    <string name="action_continue">Continuar</string>
     <string name="action_favorite_add">Adicionar aos favoritos</string>
     <string name="action_favorite_remove">Remover dos favoritos</string>
     <string name="action_more_options">Mais opções</string>
 
+    <!-- Continue Reading & Limited Access -->
+    <string name="continue_reading_label">Continuar lendo</string>
+    <string name="continue_reading_cta">Retomar</string>
+    <string name="limited_access_title">Acesso limitado ao armazenamento</string>
+    <string name="limited_access_desc">Pode abrir ficheiros ZIP manualmente ou conceder acesso para varredura automática.</string>
+    <string name="limited_access_action">Permitir</string>
+
     <!-- Empty States -->
     <string name="empty_books_title">Sua estante está vazia</string>
-    <string name="empty_books_desc">Abra um ficheiro .zip com imagens .webp ou toque em Varrer ZIPs para ler todos os livros do dispositivo e gerar as capas automaticamente.</string>
+    <string name="empty_books_desc">Abra um ficheiro .zip com imagens (.webp, .jpg, .png ou .avif) ou toque em Varrer ZIPs para ler todos os livros do dispositivo e gerar as capas automaticamente.</string>
     <string name="empty_folders_title">Permissão necessária</string>
     <string name="empty_folders_desc">Conceda acesso a todos os ficheiros para o app listar automaticamente todas as pastas com livros .zip e criar as miniaturas.</string>
     <string name="empty_folder_detail_title">Nenhum ZIP com imagens</string>
-    <string name="empty_folder_detail_desc">Esta pasta não contém ficheiros .zip com imagens .webp. Experimente varrer novamente.</string>
+    <string name="empty_folder_detail_desc">Esta pasta não contém ficheiros .zip com imagens suportadas. Experimente varrer novamente.</string>
     <string name="empty_favorites_title">Sem favoritos</string>
     <string name="empty_favorites_desc">Toque na estrela em qualquer livro para o destacar nesta coleção.</string>
     <string name="empty_search_title">Sem resultados</string>
@@ -56,11 +65,11 @@
 
     <!-- Storage Permission Dialog -->
     <string name="permission_folder_title">Acesso a todos os ficheiros</string>
-    <string name="permission_folder_desc">Para encontrar automaticamente todos os ficheiros .zip com imagens .webp e gerar as capas no dispositivo, conceda a permissão de acesso a todos os ficheiros nas definições do sistema.</string>
+    <string name="permission_folder_desc">Para encontrar automaticamente todos os ficheiros .zip com imagens (.webp, .jpg, .png, .avif) e gerar as capas no dispositivo, conceda a permissão de acesso a todos os ficheiros nas definições do sistema. Também pode abrir ficheiros manualmente sem esta permissão.</string>
     <string name="permission_folder_allow">Permitir acesso</string>
     <string name="permission_folder_later">Agora não</string>
     <string name="action_grant_permission">Permitir acesso</string>
-    <string name="settings_about_text">Leitor ZIP v1.2 • Varredura completa de ZIPs com capas automáticas.</string>
+    <string name="settings_about_text">Leitor ZIP v2.0 • Suporte a WebP, JPG, PNG e AVIF, múltiplos modos de leitura e cofre protegido.</string>
 
     <!-- Search -->
     <string name="search_hint">Pesquisar livros…</string>
@@ -79,6 +88,25 @@
     <string name="history_empty">Ainda não abriu nenhum livro.</string>
     <string name="history_clear">Limpar histórico</string>
 
+    <!-- Reading Modes -->
+    <string name="reading_mode_title">Modo de leitura</string>
+    <string name="reading_mode_horizontal">Página única</string>
+    <string name="reading_mode_horizontal_desc">Paginação horizontal clássica</string>
+    <string name="reading_mode_vertical">Rolagem contínua</string>
+    <string name="reading_mode_vertical_desc">Vertical, ideal para webtoons</string>
+    <string name="reading_mode_double">Página dupla</string>
+    <string name="reading_mode_double_desc">Duas páginas lado a lado na horizontal</string>
+    <string name="fit_mode_title">Ajuste da imagem</string>
+    <string name="fit_mode_screen">Ajustar à tela</string>
+    <string name="fit_mode_width">Ajustar à largura</string>
+    <string name="fit_mode_height">Ajustar à altura</string>
+    <string name="reader_rtl_vertical_note">Na rolagem vertical contínua, a ordem das páginas nunca é invertida.</string>
+    <string name="reader_mode_action">Modo e ajuste de leitura</string>
+    <string name="jump_to_page_title">Ir para página</string>
+    <string name="jump_to_page_hint">Número (1–%1$d)</string>
+    <string name="jump_to_page_invalid">Introduza um número entre 1 e %1$d.</string>
+    <string name="jump_to_page_go">Ir</string>
+
     <!-- Settings -->
     <string name="settings_title">Definições</string>
     <string name="settings_section_reader">Leitor</string>
@@ -91,18 +119,58 @@
     <string name="settings_bg_black">Preto puro (#000000)</string>
     <string name="settings_bg_dark_gray">Grafite escuro (#141418)</string>
 
+    <!-- Password Storage -->
     <string name="settings_section_passwords">Senhas guardadas</string>
-    <string name="settings_passwords_file_hint">Guardadas em ficheiro de texto na pasta data da app (senhas.txt). Usadas automaticamente para desbloquear ZIPs e criar miniaturas.</string>
+    <string name="pwd_mode_protected">Modo protegido</string>
+    <string name="pwd_mode_protected_desc">Encriptado localmente com Android Keystore (AES-256-GCM). Recomendado.</string>
+    <string name="pwd_mode_public">Ficheiro público (texto simples)</string>
+    <string name="pwd_mode_public_desc">Guardado sem encriptação numa pasta escolhida via SAF. Visível a outras apps.</string>
+    <string name="pwd_public_badge">TEXTO SIMPLES</string>
+    <string name="pwd_public_folder_choose">Escolher pasta pública</string>
+    <string name="pwd_public_folder_change">Alterar pasta</string>
+    <string name="pwd_public_folder_none">Nenhuma pasta escolhida</string>
+    <string name="pwd_public_filename_label">Nome do ficheiro (.txt)</string>
+    <string name="pwd_public_filename_save">Guardar nome</string>
+    <string name="pwd_public_confirm_title">Ativar ficheiro público em texto simples?</string>
+    <string name="pwd_public_confirm_body">As suas senhas serão gravadas SEM ENCRIPTAÇÃO (texto simples legível) num ficheiro dentro da pasta escolhida pelo seletor do sistema. Qualquer pessoa ou app com acesso a essa pasta poderá ler todas as senhas.\n\nEste modo não usa encriptação de chave pública. Tem a certeza de que pretende continuar?</string>
+    <string name="pwd_public_confirm_checkbox">Compreendo que as senhas ficarão expostas em texto simples.</string>
+    <string name="pwd_public_confirm_accept">Escolher pasta e ativar</string>
+    <string name="pwd_switch_protected_btn">Voltar ao modo protegido</string>
+    <string name="pwd_keystore_reset_btn">Recriar cofre protegido</string>
+    <string name="pwd_keystore_reset_done">Cofre protegido recriado. Guarde as novas senhas novamente.</string>
+    <string name="pwd_legacy_banner_title">Ficheiro antigo encontrado (%1$d)</string>
+    <string name="pwd_legacy_banner_desc">Existem senhas antigas em texto simples (files/senhas.txt). Pode migrá-las para o cofre protegido sem perder acesso.</string>
+    <string name="pwd_legacy_migrate_btn">Migrar</string>
+    <string name="pwd_legacy_dialog_title">Migrar senhas antigas</string>
+    <string name="pwd_legacy_dialog_desc">Foram encontradas %1$d senhas no ficheiro antigo em texto simples. Elas serão copiadas para o modo protegido (Android Keystore).</string>
+    <string name="pwd_legacy_delete_checkbox">Apagar o ficheiro antigo (senhas.txt) após confirmar a cópia</string>
+    <string name="pwd_legacy_migrated_msg">%1$d senhas migradas para o modo protegido.</string>
+    <string name="pwd_import_btn">Importar .txt</string>
+    <string name="pwd_export_btn">Exportar .txt</string>
+    <string name="pwd_import_preview_title">Pré-visualizar importação</string>
+    <string name="pwd_import_summary_new">Novas: %1$d</string>
+    <string name="pwd_import_summary_dup">Duplicadas: %1$d</string>
+    <string name="pwd_import_summary_invalid">Inválidas: %1$d</string>
+    <string name="pwd_import_empty">Nenhuma senha nova encontrada neste ficheiro.</string>
+    <string name="pwd_import_reveal">Mostrar senhas</string>
+    <string name="pwd_import_confirm">Importar (%1$d)</string>
+    <string name="pwd_import_done">%1$d senhas importadas.</string>
+    <string name="pwd_export_confirm_title">Exportar em texto simples?</string>
+    <string name="pwd_export_confirm_desc">O ficheiro exportado conterá as suas senhas em texto simples legível (UTF-8), sem encriptação. Guarde-o num local seguro.</string>
+    <string name="pwd_export_done">Senhas exportadas com sucesso.</string>
+    <string name="pwd_export_failed">Não foi possível exportar as senhas.</string>
+    <string name="pwd_public_location_saved">Local do ficheiro público atualizado.</string>
+
     <string name="settings_passwords_count_zero">Nenhuma senha guardada</string>
     <string name="settings_passwords_count_one">1 senha guardada</string>
     <string name="settings_passwords_count_many">%1$d senhas guardadas</string>
     <string name="settings_passwords_clear">Apagar todas as senhas</string>
-    <string name="settings_passwords_cleared">Ficheiro de senhas limpo.</string>
+    <string name="settings_passwords_cleared">Senhas apagadas.</string>
     <string name="settings_password_removed">Senha removida.</string>
 
     <string name="settings_section_storage">Varredura e cache</string>
     <string name="settings_rescan_all">Varrer ZIPs e recriar capas</string>
-    <string name="settings_rescan_desc">Procura imagens .webp nos ZIPs e atualiza as miniaturas</string>
+    <string name="settings_rescan_desc">Procura imagens (.webp, .jpg, .png, .avif) e atualiza miniaturas</string>
     <string name="settings_clear_cache">Limpar cache de capas e temporários</string>
     <string name="settings_cache_size">Espaço usado: %1$s</string>
     <string name="settings_cache_cleared">Cache limpa com sucesso.</string>
@@ -110,7 +178,7 @@
 
     <!-- Password Dialog -->
     <string name="password_title">ZIP protegido</string>
-    <string name="password_desc">Introduza a senha para desbloquear “%1$s”. Ela será guardada no ficheiro de senhas na pasta data para não precisar de digitar novamente.</string>
+    <string name="password_desc">Introduza a senha para desbloquear “%1$s”. Ela será guardada conforme o modo escolhido nas definições.</string>
     <string name="password_label">Senha</string>
     <string name="password_show">Mostrar senha</string>
     <string name="password_wrong">Senha incorreta. Tente novamente.</string>
@@ -118,7 +186,8 @@
 
     <!-- Book Info -->
     <string name="info_title">Informações do livro</string>
-    <string name="info_pages">Páginas WebP</string>
+    <string name="info_pages">Páginas</string>
+    <string name="info_formats">Formatos</string>
     <string name="info_progress">Última página lida</string>
     <string name="info_size">Tamanho do ficheiro</string>
     <string name="info_encrypted">Protegido por senha</string>
@@ -133,6 +202,7 @@
     <!-- Scan -->
     <string name="scan_progress_label">A varrer %1$d/%2$d: %3$s</string>
     <string name="scan_done_message">Varredura concluída: %1$d ZIPs, %2$d capas geradas.</string>
+    <string name="scan_cancelled_message">Varredura cancelada.</string>
 
     <!-- Reader -->
     <string name="reader_prev_page">Página anterior</string>
@@ -148,7 +218,8 @@
 
     <!-- Errors -->
     <string name="error_zip_corrupted">Este ficheiro ZIP está corrompido ou não é válido.</string>
-    <string name="error_no_webp">Este ficheiro ZIP não contém imagens .webp.</string>
+    <string name="error_no_images">Este ficheiro ZIP não contém imagens suportadas (.webp, .jpg, .jpeg, .png ou .avif).</string>
+    <string name="error_unsupported_format">Este aparelho não suporta descodificar o formato %1$s desta página. Pode continuar a leitura nas outras páginas.</string>
     <string name="error_no_space">Espaço insuficiente no dispositivo para copiar e abrir este ficheiro.</string>
     <string name="error_file_access">Não foi possível aceder ao ficheiro. Verifique se ainda existe.</string>
     <string name="error_folder_access">Não foi possível aceder à pasta selecionada.</string>

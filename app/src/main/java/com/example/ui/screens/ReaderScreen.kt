@@ -12,23 +12,30 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,6 +48,7 @@ import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,13 +63,16 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -74,6 +85,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -82,6 +94,10 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.example.R
 import com.example.data.model.AppSettings
+import com.example.data.model.DoublePageSpreadCalculator
+import com.example.data.model.ImageFitMode
+import com.example.data.model.ReadingMode
+import com.example.data.model.ZipError
 import com.example.data.zip.PageLoadResult
 import com.example.data.zip.ZipBookSession
 import com.example.ui.FormatUtils
@@ -104,22 +120,50 @@ fun ReaderScreen(
   reader: ReaderState,
   settings: AppSettings,
   onPageChanged: (Int) -> Unit,
+  onSelectReadingMode: (ReadingMode) -> Unit,
+  onSelectFitMode: (ImageFitMode) -> Unit,
+  onToggleRtl: (Boolean) -> Unit,
   onToggleFavorite: () -> Unit,
   onExit: () -> Unit,
 ) {
   val context = LocalContext.current
   val view = LocalView.current
   val scope = rememberCoroutineScope()
+  val totalPages = reader.pageCount.coerceAtLeast(1)
+  val maxPageIndex = (totalPages - 1).coerceAtLeast(0)
 
   var isFullscreen by remember { mutableStateOf(false) }
-  val pagerState =
-    rememberPagerState(
-      initialPage = reader.initialPageIndex.coerceIn(0, (reader.pageCount - 1).coerceAtLeast(0)),
-      pageCount = { reader.pageCount.coerceAtLeast(1) },
-    )
+  var showModeSheet by remember { mutableStateOf(false) }
+  var showJumpDialog by remember { mutableStateOf(false) }
+
+  // Canonical logical page preserved across mode & orientation changes
+  var currentLogicalPage by rememberSaveable(reader.bookUri) {
+    mutableIntStateOf(reader.initialPageIndex.coerceIn(0, maxPageIndex))
+  }
+
+  var jumpRequestVersion by remember { mutableIntStateOf(0) }
+  var jumpTargetPage by remember { mutableIntStateOf(currentLogicalPage) }
+
+  val requestJumpToPage: (Int) -> Unit = { target ->
+    val clamped = target.coerceIn(0, maxPageIndex)
+    currentLogicalPage = clamped
+    jumpTargetPage = clamped
+    jumpRequestVersion++
+  }
 
   var sliderDragging by remember { mutableStateOf(false) }
-  var sliderValue by remember { mutableFloatStateOf(pagerState.currentPage.toFloat()) }
+  var sliderValue by remember { mutableFloatStateOf(currentLogicalPage.toFloat()) }
+
+  LaunchedEffect(currentLogicalPage, sliderDragging) {
+    if (!sliderDragging) {
+      sliderValue = currentLogicalPage.toFloat()
+    }
+  }
+
+  LaunchedEffect(currentLogicalPage, reader.session) {
+    onPageChanged(currentLogicalPage)
+    reader.session.prefetchPages(scope, currentLogicalPage, radius = 1)
+  }
 
   DisposableEffect(settings.keepScreenOn) {
     val window = (view.context as? Activity)?.window
@@ -148,8 +192,9 @@ fun ReaderScreen(
     onDispose {}
   }
 
-  DisposableEffect(Unit) {
+  DisposableEffect(reader.session) {
     onDispose {
+      reader.session.cancelPrefetchOutside(IntRange.EMPTY)
       val window = (view.context as? Activity)?.window
       if (window != null) {
         val controller = WindowCompat.getInsetsController(window, view)
@@ -159,63 +204,242 @@ fun ReaderScreen(
   }
 
   BackHandler {
-    if (isFullscreen) {
-      isFullscreen = false
-    } else {
-      onExit()
+    when {
+      showModeSheet -> showModeSheet = false
+      showJumpDialog -> showJumpDialog = false
+      isFullscreen -> isFullscreen = false
+      else -> onExit()
     }
   }
 
-  LaunchedEffect(pagerState, reader.session) {
-    snapshotFlow { pagerState.currentPage }
-      .distinctUntilChanged()
-      .collect { page ->
-        if (!sliderDragging) {
-          sliderValue = page.toFloat()
-        }
-        onPageChanged(page)
-        val next = page + 1
-        val prev = page - 1
-        if (next < reader.pageCount) {
-          launch { reader.session.loadPage(next) }
-        }
-        if (prev >= 0) {
-          launch { reader.session.loadPage(prev) }
-        }
-      }
-  }
-
   val backgroundColor = if (settings.usePureBlackReaderBg) PureBlack else ReaderGrayBackground
-  val layoutDirection = if (settings.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
-  val currentPageDisplay = (pagerState.currentPage + 1).coerceIn(1, reader.pageCount.coerceAtLeast(1))
+  val currentPageDisplay = (currentLogicalPage + 1).coerceIn(1, totalPages)
 
-  Box(
+  BoxWithConstraints(
     modifier = Modifier.fillMaxSize().background(backgroundColor),
   ) {
-    CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
-      HorizontalPager(
-        state = pagerState,
-        beyondViewportPageCount = 1,
-        modifier = Modifier.fillMaxSize().testTag("reader_pager"),
-      ) { pageIndex ->
-        ZoomableWebpPage(
-          session = reader.session,
-          pageIndex = pageIndex,
-          totalPages = reader.pageCount,
-          tapEdgesEnabled = settings.tapEdgesToTurn,
-          onTapCenter = { isFullscreen = !isFullscreen },
-          onTapPrevious = {
-            if (pagerState.currentPage > 0) {
-              scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
+    val isLandscape = maxWidth > maxHeight
+    val pageDirection = if (settings.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+
+    when (settings.readingMode) {
+      ReadingMode.HORIZONTAL_SINGLE -> {
+        val pagerState =
+          rememberPagerState(
+            initialPage = currentLogicalPage.coerceIn(0, maxPageIndex),
+            pageCount = { totalPages },
+          )
+
+        LaunchedEffect(pagerState) {
+          snapshotFlow { pagerState.currentPage }
+            .distinctUntilChanged()
+            .collect { page ->
+              currentLogicalPage = page.coerceIn(0, maxPageIndex)
             }
-          },
-          onTapNext = {
-            if (pagerState.currentPage < reader.pageCount - 1) {
-              scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+        }
+
+        LaunchedEffect(jumpRequestVersion) {
+          if (jumpRequestVersion > 0 && pagerState.currentPage != jumpTargetPage) {
+            pagerState.scrollToPage(jumpTargetPage.coerceIn(0, maxPageIndex))
+          }
+        }
+
+        CompositionLocalProvider(LocalLayoutDirection provides pageDirection) {
+          HorizontalPager(
+            state = pagerState,
+            beyondViewportPageCount = 1,
+            modifier = Modifier.fillMaxSize().testTag("reader_pager"),
+          ) { pageIndex ->
+            ZoomableBookPage(
+              session = reader.session,
+              pageIndex = pageIndex,
+              totalPages = reader.pageCount,
+              imageFitMode = settings.imageFitMode,
+              tapEdgesEnabled = settings.tapEdgesToTurn,
+              onTapCenter = { isFullscreen = !isFullscreen },
+              onTapPrevious = {
+                if (pagerState.currentPage > 0) {
+                  scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
+                }
+              },
+              onTapNext = {
+                if (pagerState.currentPage < totalPages - 1) {
+                  scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                }
+              },
+              errorMessageProvider = { error -> FormatUtils.errorToMessage(context, error) },
+            )
+          }
+        }
+      }
+
+      ReadingMode.VERTICAL_CONTINUOUS -> {
+        val listState = rememberLazyListState(initialFirstVisibleItemIndex = currentLogicalPage.coerceIn(0, maxPageIndex))
+
+        LaunchedEffect(listState) {
+          snapshotFlow { listState.firstVisibleItemIndex }
+            .distinctUntilChanged()
+            .collect { idx ->
+              currentLogicalPage = idx.coerceIn(0, maxPageIndex)
             }
-          },
-          errorMessageProvider = { error -> FormatUtils.errorToMessage(context, error) },
-        )
+        }
+
+        LaunchedEffect(jumpRequestVersion) {
+          if (jumpRequestVersion > 0) {
+            listState.scrollToItem(jumpTargetPage.coerceIn(0, maxPageIndex))
+          }
+        }
+
+        // Never invert vertical webtoon reading order for RTL
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+          LazyColumn(
+            state = listState,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier =
+              Modifier.fillMaxSize()
+                .pointerInput(Unit) {
+                  detectTapGestures(onTap = { isFullscreen = !isFullscreen })
+                }
+                .testTag("reader_vertical_list"),
+          ) {
+            items(count = totalPages, key = { it }) { pageIndex ->
+              VerticalWebtoonPage(
+                session = reader.session,
+                pageIndex = pageIndex,
+                totalPages = reader.pageCount,
+                imageFitMode = settings.imageFitMode,
+                errorMessageProvider = { error -> FormatUtils.errorToMessage(context, error) },
+              )
+            }
+          }
+        }
+      }
+
+      ReadingMode.DOUBLE_PAGE -> {
+        val spreads =
+          remember(totalPages, isLandscape) {
+            DoublePageSpreadCalculator.buildSpreads(totalPages, isLandscape)
+          }
+        val initialSpread =
+          remember(spreads, currentLogicalPage) {
+            DoublePageSpreadCalculator.spreadIndexForPage(spreads, currentLogicalPage)
+          }
+        val spreadPagerState =
+          rememberPagerState(
+            initialPage = initialSpread.coerceIn(0, (spreads.size - 1).coerceAtLeast(0)),
+            pageCount = { spreads.size.coerceAtLeast(1) },
+          )
+
+        LaunchedEffect(spreads) {
+          val aligned = DoublePageSpreadCalculator.spreadIndexForPage(spreads, currentLogicalPage)
+          if (spreadPagerState.currentPage != aligned) {
+            spreadPagerState.scrollToPage(aligned)
+          }
+        }
+
+        LaunchedEffect(spreadPagerState, spreads) {
+          snapshotFlow { spreadPagerState.currentPage }
+            .distinctUntilChanged()
+            .collect { spreadIdx ->
+              currentLogicalPage =
+                DoublePageSpreadCalculator.pageIndexForSpread(spreads, spreadIdx)
+                  .coerceIn(0, maxPageIndex)
+            }
+        }
+
+        LaunchedEffect(jumpRequestVersion, spreads) {
+          if (jumpRequestVersion > 0) {
+            val targetSpread = DoublePageSpreadCalculator.spreadIndexForPage(spreads, jumpTargetPage)
+            if (spreadPagerState.currentPage != targetSpread) {
+              spreadPagerState.scrollToPage(targetSpread)
+            }
+          }
+        }
+
+        CompositionLocalProvider(LocalLayoutDirection provides pageDirection) {
+          HorizontalPager(
+            state = spreadPagerState,
+            beyondViewportPageCount = 1,
+            modifier = Modifier.fillMaxSize().testTag("reader_double_pager"),
+          ) { spreadIdx ->
+            val spread = spreads.getOrNull(spreadIdx) ?: return@HorizontalPager
+            if (spread.isSingle) {
+              ZoomableBookPage(
+                session = reader.session,
+                pageIndex = spread.firstPageIndex,
+                totalPages = reader.pageCount,
+                imageFitMode = settings.imageFitMode,
+                tapEdgesEnabled = settings.tapEdgesToTurn,
+                onTapCenter = { isFullscreen = !isFullscreen },
+                onTapPrevious = {
+                  if (spreadPagerState.currentPage > 0) {
+                    scope.launch { spreadPagerState.animateScrollToPage(spreadPagerState.currentPage - 1) }
+                  }
+                },
+                onTapNext = {
+                  if (spreadPagerState.currentPage < spreads.lastIndex) {
+                    scope.launch { spreadPagerState.animateScrollToPage(spreadPagerState.currentPage + 1) }
+                  }
+                },
+                errorMessageProvider = { error -> FormatUtils.errorToMessage(context, error) },
+              )
+            } else {
+              Row(
+                modifier =
+                  Modifier.fillMaxSize()
+                    .pointerInput(settings.tapEdgesToTurn, pageDirection) {
+                      detectTapGestures { tapOffset ->
+                        val width = size.width.toFloat().coerceAtLeast(1f)
+                        val fraction = tapOffset.x / width
+                        val isRtlDir = pageDirection == LayoutDirection.Rtl
+                        if (!settings.tapEdgesToTurn) {
+                          isFullscreen = !isFullscreen
+                        } else {
+                          when {
+                            fraction < 0.24f -> {
+                              val target =
+                                if (isRtlDir) spreadPagerState.currentPage + 1
+                                else spreadPagerState.currentPage - 1
+                              if (target in spreads.indices) {
+                                scope.launch { spreadPagerState.animateScrollToPage(target) }
+                              }
+                            }
+                            fraction > 0.76f -> {
+                              val target =
+                                if (isRtlDir) spreadPagerState.currentPage - 1
+                                else spreadPagerState.currentPage + 1
+                              if (target in spreads.indices) {
+                                scope.launch { spreadPagerState.animateScrollToPage(target) }
+                              }
+                            }
+                            else -> isFullscreen = !isFullscreen
+                          }
+                        }
+                      }
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                StaticPageSlot(
+                  session = reader.session,
+                  pageIndex = spread.firstPageIndex,
+                  totalPages = reader.pageCount,
+                  imageFitMode = settings.imageFitMode,
+                  errorMessageProvider = { error -> FormatUtils.errorToMessage(context, error) },
+                  modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+                spread.secondPageIndex?.let { secondIdx ->
+                  StaticPageSlot(
+                    session = reader.session,
+                    pageIndex = secondIdx,
+                    totalPages = reader.pageCount,
+                    imageFitMode = settings.imageFitMode,
+                    errorMessageProvider = { error -> FormatUtils.errorToMessage(context, error) },
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                  )
+                }
+              }
+            }
+          }
+        }
       }
     }
 
@@ -260,6 +484,16 @@ fun ReaderScreen(
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
             )
+            IconButton(
+              onClick = { showModeSheet = true },
+              modifier = Modifier.testTag("reader_mode_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Tune,
+                contentDescription = stringResource(R.string.reader_mode_action),
+                tint = AccentWhite,
+              )
+            }
             IconButton(
               onClick = onToggleFavorite,
               modifier = Modifier.testTag("reader_favorite_button"),
@@ -316,37 +550,33 @@ fun ReaderScreen(
             }
 
             IconButton(
-              onClick = {
-                if (pagerState.currentPage > 0) {
-                  scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
-                }
-              },
-              enabled = pagerState.currentPage > 0,
+              onClick = { requestJumpToPage(currentLogicalPage - 1) },
+              enabled = currentLogicalPage > 0,
               modifier = Modifier.testTag("reader_prev_button"),
             ) {
               Icon(
                 imageVector = Icons.AutoMirrored.Rounded.NavigateBefore,
                 contentDescription = stringResource(R.string.reader_prev_page),
-                tint = if (pagerState.currentPage > 0) TextPrimary else TextSecondary.copy(alpha = 0.35f),
+                tint = if (currentLogicalPage > 0) TextPrimary else TextSecondary.copy(alpha = 0.35f),
                 modifier = Modifier.size(25.dp),
               )
             }
 
             Slider(
               value =
-                if (reader.pageCount <= 1) 0f
-                else sliderValue.coerceIn(0f, (reader.pageCount - 1).toFloat()),
+                if (totalPages <= 1) 0f
+                else sliderValue.coerceIn(0f, maxPageIndex.toFloat()),
               onValueChange = { value ->
                 sliderDragging = true
                 sliderValue = value
               },
               onValueChangeFinished = {
-                val target = sliderValue.toInt().coerceIn(0, (reader.pageCount - 1).coerceAtLeast(0))
+                val target = sliderValue.toInt().coerceIn(0, maxPageIndex)
                 sliderDragging = false
-                scope.launch { pagerState.scrollToPage(target) }
+                requestJumpToPage(target)
               },
-              valueRange = 0f..(reader.pageCount - 1).coerceAtLeast(1).toFloat(),
-              enabled = reader.pageCount > 1,
+              valueRange = 0f..maxPageIndex.coerceAtLeast(1).toFloat(),
+              enabled = totalPages > 1,
               colors =
                 SliderDefaults.colors(
                   thumbColor = AccentWhite,
@@ -357,30 +587,37 @@ fun ReaderScreen(
             )
 
             val displayPageNum =
-              if (sliderDragging) (sliderValue.toInt() + 1).coerceIn(1, reader.pageCount.coerceAtLeast(1))
+              if (sliderDragging) (sliderValue.toInt() + 1).coerceIn(1, totalPages)
               else currentPageDisplay
-            Text(
-              text = stringResource(R.string.reader_page_counter, displayPageNum, reader.pageCount.coerceAtLeast(1)),
-              style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-              color = TextPrimary,
-              maxLines = 1,
-              modifier = Modifier.widthIn(min = 46.dp).padding(horizontal = 4.dp),
-            )
+
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier =
+                Modifier.heightIn(min = 48.dp)
+                  .widthIn(min = 52.dp)
+                  .clip(RoundedCornerShape(10.dp))
+                  .clickable(enabled = totalPages > 1) { showJumpDialog = true }
+                  .padding(horizontal = 6.dp)
+                  .testTag("reader_page_counter"),
+            ) {
+              Text(
+                text = stringResource(R.string.reader_page_counter, displayPageNum, totalPages),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = TextPrimary,
+                maxLines = 1,
+              )
+            }
 
             IconButton(
-              onClick = {
-                if (pagerState.currentPage < reader.pageCount - 1) {
-                  scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
-                }
-              },
-              enabled = pagerState.currentPage < reader.pageCount - 1,
+              onClick = { requestJumpToPage(currentLogicalPage + 1) },
+              enabled = currentLogicalPage < maxPageIndex,
               modifier = Modifier.testTag("reader_next_button"),
             ) {
               Icon(
                 imageVector = Icons.AutoMirrored.Rounded.NavigateNext,
                 contentDescription = stringResource(R.string.reader_next_page),
                 tint =
-                  if (pagerState.currentPage < reader.pageCount - 1) TextPrimary
+                  if (currentLogicalPage < maxPageIndex) TextPrimary
                   else TextSecondary.copy(alpha = 0.35f),
                 modifier = Modifier.size(25.dp),
               )
@@ -407,19 +644,49 @@ fun ReaderScreen(
       }
     }
   }
+
+  if (showModeSheet) {
+    ReaderModeBottomSheet(
+      readingMode = settings.readingMode,
+      imageFitMode = settings.imageFitMode,
+      isRtl = settings.isRtl,
+      onSelectReadingMode = { mode ->
+        onSelectReadingMode(mode)
+      },
+      onSelectFitMode = { fit ->
+        onSelectFitMode(fit)
+      },
+      onToggleRtl = onToggleRtl,
+      onDismiss = { showModeSheet = false },
+    )
+  }
+
+  if (showJumpDialog) {
+    JumpToPageDialog(
+      currentPage = currentLogicalPage,
+      totalPages = totalPages,
+      onJumpToPage = { target ->
+        showJumpDialog = false
+        requestJumpToPage(target)
+      },
+      onDismiss = { showJumpDialog = false },
+    )
+  }
 }
 
+private fun contentScaleForFitMode(mode: ImageFitMode): ContentScale =
+  when (mode) {
+    ImageFitMode.FIT_SCREEN -> ContentScale.Fit
+    ImageFitMode.FIT_WIDTH -> ContentScale.FillWidth
+    ImageFitMode.FIT_HEIGHT -> ContentScale.FillHeight
+  }
+
 @Composable
-private fun ZoomableWebpPage(
+private fun rememberPageUiState(
   session: ZipBookSession,
   pageIndex: Int,
-  totalPages: Int,
-  tapEdgesEnabled: Boolean,
-  onTapCenter: () -> Unit,
-  onTapPrevious: () -> Unit,
-  onTapNext: () -> Unit,
-  errorMessageProvider: (com.example.data.model.ZipError) -> String,
-) {
+  errorMessageProvider: (ZipError) -> String,
+): PageUiState {
   var loadState by remember(session, pageIndex) {
     val cached = session.getCachedPage(pageIndex)
     mutableStateOf<PageUiState>(
@@ -441,7 +708,97 @@ private fun ZoomableWebpPage(
         is PageLoadResult.Failure -> PageUiState.Error(errorMessageProvider(result.error))
       }
   }
+  return loadState
+}
 
+@Composable
+private fun VerticalWebtoonPage(
+  session: ZipBookSession,
+  pageIndex: Int,
+  totalPages: Int,
+  imageFitMode: ImageFitMode,
+  errorMessageProvider: (ZipError) -> String,
+) {
+  val loadState = rememberPageUiState(session, pageIndex, errorMessageProvider)
+  when (val state = loadState) {
+    PageUiState.Loading -> {
+      Box(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 340.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        CircularProgressIndicator(
+          color = AccentWhite,
+          strokeWidth = 2.5.dp,
+          modifier = Modifier.size(28.dp),
+        )
+      }
+    }
+    is PageUiState.Loaded -> {
+      val bmp = state.bitmap
+      val ratio = (bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)).coerceIn(0.15f, 6f)
+      val scale =
+        if (imageFitMode == ImageFitMode.FIT_HEIGHT) ContentScale.FillHeight
+        else ContentScale.FillWidth
+      Image(
+        bitmap = bmp.asImageBitmap(),
+        contentDescription = stringResource(R.string.reader_cd_page, pageIndex + 1, totalPages),
+        contentScale = scale,
+        modifier = Modifier.fillMaxWidth().aspectRatio(ratio),
+      )
+    }
+    is PageUiState.Error -> {
+      PageErrorCard(message = state.message, modifier = Modifier.fillMaxWidth().padding(20.dp))
+    }
+  }
+}
+
+@Composable
+private fun StaticPageSlot(
+  session: ZipBookSession,
+  pageIndex: Int,
+  totalPages: Int,
+  imageFitMode: ImageFitMode,
+  errorMessageProvider: (ZipError) -> String,
+  modifier: Modifier = Modifier,
+) {
+  val loadState = rememberPageUiState(session, pageIndex, errorMessageProvider)
+  Box(modifier = modifier, contentAlignment = Alignment.Center) {
+    when (val state = loadState) {
+      PageUiState.Loading -> {
+        CircularProgressIndicator(
+          color = AccentWhite,
+          strokeWidth = 2.5.dp,
+          modifier = Modifier.size(28.dp),
+        )
+      }
+      is PageUiState.Loaded -> {
+        Image(
+          bitmap = state.bitmap.asImageBitmap(),
+          contentDescription = stringResource(R.string.reader_cd_page, pageIndex + 1, totalPages),
+          contentScale = contentScaleForFitMode(imageFitMode),
+          modifier = Modifier.fillMaxSize(),
+        )
+      }
+      is PageUiState.Error -> {
+        PageErrorCard(message = state.message, modifier = Modifier.padding(12.dp))
+      }
+    }
+  }
+}
+
+@Composable
+private fun ZoomableBookPage(
+  session: ZipBookSession,
+  pageIndex: Int,
+  totalPages: Int,
+  imageFitMode: ImageFitMode,
+  tapEdgesEnabled: Boolean,
+  onTapCenter: () -> Unit,
+  onTapPrevious: () -> Unit,
+  onTapNext: () -> Unit,
+  errorMessageProvider: (ZipError) -> String,
+) {
+  val loadState = rememberPageUiState(session, pageIndex, errorMessageProvider)
   var scale by remember(pageIndex) { mutableFloatStateOf(1f) }
   var offset by remember(pageIndex) { mutableStateOf(Offset.Zero) }
   val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -527,7 +884,7 @@ private fun ZoomableWebpPage(
         Image(
           bitmap = state.bitmap.asImageBitmap(),
           contentDescription = stringResource(R.string.reader_cd_page, pageIndex + 1, totalPages),
-          contentScale = ContentScale.Fit,
+          contentScale = contentScaleForFitMode(imageFitMode),
           modifier =
             Modifier.fillMaxSize().graphicsLayer {
               scaleX = scale
@@ -539,31 +896,37 @@ private fun ZoomableWebpPage(
       }
 
       is PageUiState.Error -> {
-        Surface(
-          shape = RoundedCornerShape(16.dp),
-          color = SurfaceCard,
-          border = BorderStroke(1.dp, BorderStrong),
-          modifier = Modifier.padding(24.dp),
-        ) {
-          Column(
-            modifier = Modifier.padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.BrokenImage,
-              contentDescription = null,
-              tint = AccentSilver,
-              modifier = Modifier.size(34.dp),
-            )
-            Text(
-              text = state.message,
-              style = MaterialTheme.typography.bodyMedium,
-              color = TextPrimary,
-            )
-          }
-        }
+        PageErrorCard(message = state.message, modifier = Modifier.padding(24.dp))
       }
+    }
+  }
+}
+
+@Composable
+private fun PageErrorCard(message: String, modifier: Modifier = Modifier) {
+  Surface(
+    shape = RoundedCornerShape(16.dp),
+    color = SurfaceCard,
+    border = BorderStroke(1.dp, BorderStrong),
+    modifier = modifier,
+  ) {
+    Column(
+      modifier = Modifier.padding(24.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.BrokenImage,
+        contentDescription = null,
+        tint = AccentSilver,
+        modifier = Modifier.size(34.dp),
+      )
+      Text(
+        text = message,
+        style = MaterialTheme.typography.bodyMedium,
+        color = TextPrimary,
+        textAlign = TextAlign.Center,
+      )
     }
   }
 }

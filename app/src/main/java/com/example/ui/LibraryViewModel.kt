@@ -15,10 +15,15 @@ import com.example.R
 import com.example.data.local.BookEntity
 import com.example.data.local.FolderEntity
 import com.example.data.local.LibraryDatabase
-import com.example.data.local.PasswordFileStore
+import com.example.data.local.ParsedImportPreview
+import com.example.data.local.PasswordManager
+import com.example.data.local.PasswordStoreStatus
 import com.example.data.local.SavedPasswordEntry
 import com.example.data.local.SettingsDataStore
 import com.example.data.model.AppSettings
+import com.example.data.model.ImageFitMode
+import com.example.data.model.PasswordStorageMode
+import com.example.data.model.ReadingMode
 import com.example.data.model.SortOption
 import com.example.data.model.ZipError
 import com.example.data.repository.LibraryRepository
@@ -26,7 +31,9 @@ import com.example.data.repository.ScanProgress
 import com.example.data.zip.OpenZipResult
 import com.example.data.zip.ZipBookSession
 import com.example.data.zip.ZipRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -63,22 +70,35 @@ data class LibraryUiState(
   val isSearchActive: Boolean = false,
   val searchQuery: String = "",
   val books: List<BookEntity> = emptyList(),
+  val continueReadingBook: BookEntity? = null,
   val favoriteBooks: List<BookEntity> = emptyList(),
   val folderBooks: List<BookEntity> = emptyList(),
   val historyBooks: List<BookEntity> = emptyList(),
   val folders: List<FolderEntity> = emptyList(),
   val settings: AppSettings = AppSettings(),
+  val hasAllFilesAccess: Boolean = false,
   val isBusy: Boolean = false,
   val busyMessage: String? = null,
   val isRefreshing: Boolean = false,
   val scanProgress: ScanProgress? = null,
   val cacheSizeBytes: Long = 0L,
   val savedPasswords: List<SavedPasswordEntry> = emptyList(),
-  val passwordFilePath: String = "",
+  val passwordStatus: PasswordStoreStatus =
+    PasswordStoreStatus(
+      mode = PasswordStorageMode.PROTECTED,
+      entryCount = 0,
+      publicTreeUri = null,
+      publicFileName = SettingsDataStore.DEFAULT_PUBLIC_PASSWORD_FILE_NAME,
+      legacyFileCount = 0,
+    ),
+  val importPreview: ParsedImportPreview? = null,
   val showSortSheet: Boolean = false,
   val showHistorySheet: Boolean = false,
   val showSettingsSheet: Boolean = false,
   val showFolderPermissionDialog: Boolean = false,
+  val showPublicModeConfirmDialog: Boolean = false,
+  val showLegacyMigrationDialog: Boolean = false,
+  val showExportConfirmDialog: Boolean = false,
   val infoBook: BookEntity? = null,
   val errorDialogMessage: String? = null,
 )
@@ -88,26 +108,43 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
   private val database = LibraryDatabase.getInstance(application)
   private val settingsStore = SettingsDataStore(application)
   private val zipRepository = ZipRepository(application)
-  private val passwordStore = PasswordFileStore(application)
+  private val passwordManager = PasswordManager(application, settingsStore)
   private val repository =
-    LibraryRepository(database.libraryDao(), settingsStore, zipRepository, passwordStore)
+    LibraryRepository(database.libraryDao(), settingsStore, zipRepository, passwordManager)
 
   private val _currentTab = MutableStateFlow(AppTab.BOOKS)
   private val _selectedFolder = MutableStateFlow<FolderEntity?>(null)
   private val _isSearchActive = MutableStateFlow(false)
   private val _searchQuery = MutableStateFlow("")
+  private val _hasAllFilesAccess = MutableStateFlow(hasAllFilesPermission(application))
   private val _isBusy = MutableStateFlow(false)
   private val _busyMessage = MutableStateFlow<String?>(null)
   private val _isRefreshing = MutableStateFlow(false)
   private val _scanProgress = MutableStateFlow<ScanProgress?>(null)
   private val _cacheSizeBytes = MutableStateFlow(0L)
   private val _savedPasswords = MutableStateFlow<List<SavedPasswordEntry>>(emptyList())
+  private val _passwordStatus =
+    MutableStateFlow(
+      PasswordStoreStatus(
+        mode = PasswordStorageMode.PROTECTED,
+        entryCount = 0,
+        publicTreeUri = null,
+        publicFileName = SettingsDataStore.DEFAULT_PUBLIC_PASSWORD_FILE_NAME,
+        legacyFileCount = 0,
+      )
+    )
+  private val _importPreview = MutableStateFlow<ParsedImportPreview?>(null)
   private val _showSortSheet = MutableStateFlow(false)
   private val _showHistorySheet = MutableStateFlow(false)
   private val _showSettingsSheet = MutableStateFlow(false)
   private val _showFolderPermissionDialog = MutableStateFlow(false)
+  private val _showPublicModeConfirmDialog = MutableStateFlow(false)
+  private val _showLegacyMigrationDialog = MutableStateFlow(false)
+  private val _showExportConfirmDialog = MutableStateFlow(false)
   private val _infoBook = MutableStateFlow<BookEntity?>(null)
   private val _errorDialogMessage = MutableStateFlow<String?>(null)
+
+  private var scanJob: Job? = null
 
   private val _passwordPrompt = MutableStateFlow<PasswordPromptState?>(null)
   val passwordPrompt: StateFlow<PasswordPromptState?> = _passwordPrompt.asStateFlow()
@@ -117,6 +154,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
   private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
   val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
+
+  private val _launchPublicTreePickerEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
+  val launchPublicTreePickerEvents: SharedFlow<Unit> = _launchPublicTreePickerEvents.asSharedFlow()
 
   private val baseDataFlow =
     combine(
@@ -135,8 +175,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
       _selectedFolder,
       _isSearchActive,
       _searchQuery,
-    ) { tab, folder, searchActive, query ->
-      NavFilterState(tab, folder, searchActive, query)
+      _hasAllFilesAccess,
+    ) { tab, folder, searchActive, query, hasAccess ->
+      NavFilterState(tab, folder, searchActive, query, hasAccess)
     }
 
   private val overlayFlow =
@@ -150,15 +191,23 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
       OverlayStateA(busy, busyMsg, refreshing, scanProg, cacheBytes)
     }
 
-  private val dialogFlow =
+  private val sheetAndDialogFlow =
     combine(
-      _showSortSheet,
-      _showHistorySheet,
-      _showSettingsSheet,
-      _showFolderPermissionDialog,
+      combine(_showSortSheet, _showHistorySheet, _showSettingsSheet, _showFolderPermissionDialog) { s, h, st, p ->
+        SheetFlags(s, h, st, p)
+      },
+      combine(_showPublicModeConfirmDialog, _showLegacyMigrationDialog, _showExportConfirmDialog) { pub, leg, exp ->
+        PwdDialogFlags(pub, leg, exp)
+      },
       _infoBook,
-    ) { sortSheet, historySheet, settingsSheet, permDialog, infoBook ->
-      OverlayStateB(sortSheet, historySheet, settingsSheet, permDialog, infoBook)
+      _errorDialogMessage,
+    ) { sheets, pwdFlags, infoBook, errMsg ->
+      OverlayStateB(sheets, pwdFlags, infoBook, errMsg)
+    }
+
+  private val passwordMetaFlow =
+    combine(_savedPasswords, _passwordStatus, _importPreview) { list, status, preview ->
+      PasswordMeta(list, status, preview)
     }
 
   val uiState: StateFlow<LibraryUiState> =
@@ -166,15 +215,19 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
       baseDataFlow,
       navAndFilterFlow,
       overlayFlow,
-      combine(dialogFlow, _errorDialogMessage) { ovB, err -> ovB to err },
-      _savedPasswords,
-    ) { data, nav, ovA, ovBAndErr, savedPwds ->
-      val (ovB, errorMsg) = ovBAndErr
+      sheetAndDialogFlow,
+      passwordMetaFlow,
+    ) { data, nav, ovA, ovB, pwdMeta ->
       val query = nav.searchQuery.trim()
       val sortedBooks = sortBooks(data.allBooks, data.settings.sortOption)
       val filteredBooks =
         if (query.isEmpty()) sortedBooks
         else sortedBooks.filter { it.displayName.contains(query, ignoreCase = true) }
+
+      val continueBook =
+        data.allBooks
+          .filter { it.lastOpenedAt > 0L && it.pageCount > 0 && it.lastPageIndex < it.pageCount - 1 }
+          .maxByOrNull { it.lastOpenedAt }
 
       val sortedFavs = sortBooks(data.favBooks, data.settings.sortOption)
       val filteredFavs =
@@ -200,29 +253,35 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         isSearchActive = nav.isSearchActive,
         searchQuery = nav.searchQuery,
         books = filteredBooks,
+        continueReadingBook = if (query.isEmpty()) continueBook else null,
         favoriteBooks = filteredFavs,
         folderBooks = folderList,
         historyBooks = data.historyBooks,
         folders = data.folders,
         settings = data.settings,
+        hasAllFilesAccess = nav.hasAllFilesAccess,
         isBusy = ovA.isBusy,
         busyMessage = ovA.busyMessage,
         isRefreshing = ovA.isRefreshing,
         scanProgress = ovA.scanProgress,
         cacheSizeBytes = ovA.cacheSizeBytes,
-        savedPasswords = savedPwds,
-        passwordFilePath = repository.passwordFilePath,
-        showSortSheet = ovB.showSortSheet,
-        showHistorySheet = ovB.showHistorySheet,
-        showSettingsSheet = ovB.showSettingsSheet,
-        showFolderPermissionDialog = ovB.showFolderPermissionDialog,
+        savedPasswords = pwdMeta.entries,
+        passwordStatus = pwdMeta.status,
+        importPreview = pwdMeta.importPreview,
+        showSortSheet = ovB.sheets.showSort,
+        showHistorySheet = ovB.sheets.showHistory,
+        showSettingsSheet = ovB.sheets.showSettings,
+        showFolderPermissionDialog = ovB.sheets.showFolderPermission,
+        showPublicModeConfirmDialog = ovB.pwdFlags.showPublicConfirm,
+        showLegacyMigrationDialog = ovB.pwdFlags.showLegacyMigration,
+        showExportConfirmDialog = ovB.pwdFlags.showExportConfirm,
         infoBook = ovB.infoBook,
-        errorDialogMessage = errorMsg,
+        errorDialogMessage = ovB.errorMessage,
       )
     }.stateIn(
       scope = viewModelScope,
       started = SharingStarted.WhileSubscribed(5000),
-      initialValue = LibraryUiState(passwordFilePath = repository.passwordFilePath),
+      initialValue = LibraryUiState(hasAllFilesAccess = hasAllFilesPermission(application)),
     )
 
   init {
@@ -239,6 +298,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
       }
     }
+  }
+
+  fun refreshPermissionState() {
+    _hasAllFilesAccess.value = hasAllFilesPermission(getApplication())
+  }
+
+  fun onTrimMemory() {
+    _activeReader.value?.session?.trimMemory()
   }
 
   fun selectTab(tab: AppTab) {
@@ -296,7 +363,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun requestScanOrPermission(forceRegenerateCovers: Boolean = false) {
-    if (!hasAllFilesPermission(getApplication())) {
+    val granted = hasAllFilesPermission(getApplication())
+    _hasAllFilesAccess.value = granted
+    if (!granted) {
       _showFolderPermissionDialog.value = true
     } else {
       refreshLibrary(forceRegenerateCovers = forceRegenerateCovers)
@@ -304,6 +373,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun onAllFilesPermissionGranted() {
+    _hasAllFilesAccess.value = true
     refreshLibrary(forceRegenerateCovers = false)
   }
 
@@ -315,8 +385,18 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     _errorDialogMessage.value = null
   }
 
+  // --- Reader Preferences ---
+
   fun updateReadingDirection(isRtl: Boolean) {
     viewModelScope.launch { repository.setRtl(isRtl) }
+  }
+
+  fun updateReadingMode(mode: ReadingMode) {
+    viewModelScope.launch { repository.setReadingMode(mode) }
+  }
+
+  fun updateImageFitMode(mode: ImageFitMode) {
+    viewModelScope.launch { repository.setImageFitMode(mode) }
   }
 
   fun updateTapEdges(enabled: Boolean) {
@@ -329,6 +409,129 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
   fun updatePureBlackReaderBg(pureBlack: Boolean) {
     viewModelScope.launch { repository.setPureBlackReaderBg(pureBlack) }
+  }
+
+  // --- Password Storage Modes, Migration, Import & Export ---
+
+  fun requestSwitchToPublicMode() {
+    _showPublicModeConfirmDialog.value = true
+  }
+
+  fun cancelPublicModeConfirm() {
+    _showPublicModeConfirmDialog.value = false
+  }
+
+  fun confirmEnablePublicModeAndPickFolder() {
+    _showPublicModeConfirmDialog.value = false
+    _launchPublicTreePickerEvents.tryEmit(Unit)
+  }
+
+  fun handlePickedPublicPasswordTree(treeUri: Uri) {
+    val app = getApplication<Application>()
+    try {
+      app.contentResolver.takePersistableUriPermission(
+        treeUri,
+        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+      )
+    } catch (_: Exception) {
+      // Provider may not support persistable RW grants; immediate access still attempted
+    }
+    viewModelScope.launch {
+      val currentName = uiState.value.settings.publicPasswordFileName
+      repository.setPublicPasswordLocation(treeUri.toString(), currentName)
+      repository.setPasswordStorageMode(PasswordStorageMode.PUBLIC_FILE)
+      refreshCacheAndPasswords()
+      emitSnackbar(app.getString(R.string.pwd_public_location_saved))
+    }
+  }
+
+  fun updatePublicPasswordFileName(rawName: String) {
+    val app = getApplication<Application>()
+    val sanitized = SettingsDataStore.sanitizeFileName(rawName)
+    viewModelScope.launch {
+      val currentUri = uiState.value.settings.publicPasswordTreeUri
+      repository.setPublicPasswordLocation(currentUri, sanitized)
+      refreshCacheAndPasswords()
+      emitSnackbar(app.getString(R.string.pwd_public_location_saved))
+    }
+  }
+
+  fun switchToProtectedMode() {
+    viewModelScope.launch {
+      repository.setPasswordStorageMode(PasswordStorageMode.PROTECTED)
+      refreshCacheAndPasswords()
+    }
+  }
+
+  fun openLegacyMigrationDialog() {
+    _showLegacyMigrationDialog.value = true
+  }
+
+  fun dismissLegacyMigrationDialog() {
+    _showLegacyMigrationDialog.value = false
+  }
+
+  fun migrateLegacyPasswords(deleteLegacyAfter: Boolean) {
+    val app = getApplication<Application>()
+    _showLegacyMigrationDialog.value = false
+    viewModelScope.launch {
+      val count = repository.migrateLegacyPasswords(deleteLegacyAfter)
+      refreshCacheAndPasswords()
+      emitSnackbar(app.getString(R.string.pwd_legacy_migrated_msg, count))
+    }
+  }
+
+  fun resetCorruptedKeystore() {
+    val app = getApplication<Application>()
+    viewModelScope.launch {
+      repository.resetCorruptedProtectedKeyAndStore()
+      refreshCacheAndPasswords()
+      emitSnackbar(app.getString(R.string.pwd_keystore_reset_done))
+    }
+  }
+
+  fun previewPasswordImport(uri: Uri) {
+    viewModelScope.launch {
+      val preview = repository.buildImportPreview(uri)
+      if (preview.errorMessage != null) {
+        _errorDialogMessage.value = preview.errorMessage
+      } else {
+        _importPreview.value = preview
+      }
+    }
+  }
+
+  fun confirmPasswordImport() {
+    val preview = _importPreview.value ?: return
+    val app = getApplication<Application>()
+    _importPreview.value = null
+    viewModelScope.launch {
+      val added = repository.confirmImportPasswords(preview.newEntries)
+      refreshCacheAndPasswords()
+      emitSnackbar(app.getString(R.string.pwd_import_done, added))
+    }
+  }
+
+  fun cancelPasswordImport() {
+    _importPreview.value = null
+  }
+
+  fun requestExportPasswords() {
+    _showExportConfirmDialog.value = true
+  }
+
+  fun dismissExportConfirm() {
+    _showExportConfirmDialog.value = false
+  }
+
+  fun exportPasswords(uri: Uri) {
+    val app = getApplication<Application>()
+    viewModelScope.launch {
+      val ok = repository.exportPasswordsToUri(uri)
+      emitSnackbar(
+        app.getString(if (ok) R.string.pwd_export_done else R.string.pwd_export_failed)
+      )
+    }
   }
 
   fun clearCaches() {
@@ -414,7 +617,6 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
       when (val result = repository.openZipBook(uri)) {
         is OpenZipResult.Ready -> {
-          // If a saved password matched automatically, map it to this book URI as well
           if (result.matchedPassword != null) {
             repository.savePassword(
               uri.toString(),
@@ -427,20 +629,26 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
               uri = uri,
               displayName = result.session.displayName,
               pageCount = result.session.pageCount,
+              imageFormats = result.session.imageFormatsSummary,
               isEncrypted = result.session.isEncrypted,
               coverPath = result.coverPath,
+              fileSizeBytes = result.session.fileSizeBytes,
+              lastModified = result.session.lastModified,
+              contentSignature = result.session.contentSignature,
             )
           _isBusy.value = false
           _busyMessage.value = null
           _showHistorySheet.value = false
           refreshCacheAndPasswords()
+          val startPage =
+            book.lastPageIndex.coerceIn(0, (result.session.pageCount - 1).coerceAtLeast(0))
           _activeReader.value =
             ReaderState(
               session = result.session,
               bookUri = book.uri,
               title = book.displayName,
-              initialPageIndex = book.lastPageIndex.coerceIn(0, (result.session.pageCount - 1).coerceAtLeast(0)),
-              currentPageIndex = book.lastPageIndex.coerceIn(0, (result.session.pageCount - 1).coerceAtLeast(0)),
+              initialPageIndex = startPage,
+              currentPageIndex = startPage,
               pageCount = result.session.pageCount,
               isFavorite = book.isFavorite,
             )
@@ -487,13 +695,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
       chars.fill('\u0000')
 
       if (error == null) {
-        // Save password once in app's private data folder (files/senhas.txt)
         repository.savePassword(
           bookUri = prompt.bookUri.toString(),
           displayName = prompt.session.displayName,
           password = passwordInput,
         )
-        // Generate & save thumbnail using the first .webp image inside this ZIP
         val coverBitmap = prompt.session.extractFirstPageThumbnail(420)
         val coverPath =
           if (coverBitmap != null) {
@@ -506,18 +712,24 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             uri = prompt.bookUri,
             displayName = prompt.session.displayName,
             pageCount = prompt.session.pageCount,
+            imageFormats = prompt.session.imageFormatsSummary,
             isEncrypted = true,
             coverPath = coverPath,
+            fileSizeBytes = prompt.session.fileSizeBytes,
+            lastModified = prompt.session.lastModified,
+            contentSignature = prompt.session.contentSignature,
           )
         _passwordPrompt.value = null
         refreshCacheAndPasswords()
+        val startPage =
+          book.lastPageIndex.coerceIn(0, (prompt.session.pageCount - 1).coerceAtLeast(0))
         _activeReader.value =
           ReaderState(
             session = prompt.session,
             bookUri = book.uri,
             title = book.displayName,
-            initialPageIndex = book.lastPageIndex.coerceIn(0, (prompt.session.pageCount - 1).coerceAtLeast(0)),
-            currentPageIndex = book.lastPageIndex.coerceIn(0, (prompt.session.pageCount - 1).coerceAtLeast(0)),
+            initialPageIndex = startPage,
+            currentPageIndex = startPage,
             pageCount = prompt.session.pageCount,
             isFavorite = book.isFavorite,
           )
@@ -561,61 +773,44 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     viewModelScope.launch { refreshCacheAndPasswords() }
   }
 
-  fun handlePickedFolderUri(treeUri: Uri) {
-    takePersistableReadPermission(treeUri)
-    val app = getApplication<Application>()
-    viewModelScope.launch {
-      _isRefreshing.value = true
-      _scanProgress.value = null
-      try {
-        val summary =
-          repository.addOrScanFolder(
-            treeUri = treeUri,
-            forceRegenerateCovers = false,
-            onProgress = { progress -> _scanProgress.value = progress },
-          )
-        _currentTab.value = AppTab.BOOKS
-        refreshCacheAndPasswords()
-        emitSnackbar(
-          app.getString(R.string.msg_folder_added, summary.zipsFound, summary.thumbnailsCreated)
-        )
-      } catch (_: Exception) {
-        _errorDialogMessage.value = app.getString(R.string.error_folder_access)
-      } finally {
-        _scanProgress.value = null
-        _isRefreshing.value = false
-      }
-    }
-  }
-
   fun refreshLibrary(forceRegenerateCovers: Boolean = false) {
     if (_isRefreshing.value) return
     val app = getApplication<Application>()
-    viewModelScope.launch {
-      _isRefreshing.value = true
-      _scanProgress.value = null
-      _showSettingsSheet.value = false
-      try {
-        val hasAccess = hasAllFilesPermission(app)
-        val summary =
-          repository.scanAllAndGenerateThumbnails(
-            hasAllFilesAccess = hasAccess,
-            forceRegenerate = forceRegenerateCovers,
-            onProgress = { progress -> _scanProgress.value = progress },
-          )
-        refreshCacheAndPasswords()
-        emitSnackbar(
-          app.getString(
-            R.string.scan_done_message,
-            summary.zipsFound,
-            summary.thumbnailsCreated,
-          )
-        )
-      } finally {
+    scanJob =
+      viewModelScope.launch {
+        _isRefreshing.value = true
         _scanProgress.value = null
-        _isRefreshing.value = false
+        _showSettingsSheet.value = false
+        try {
+          val hasAccess = hasAllFilesPermission(app)
+          _hasAllFilesAccess.value = hasAccess
+          val summary =
+            repository.scanAllAndGenerateThumbnails(
+              hasAllFilesAccess = hasAccess,
+              forceRegenerate = forceRegenerateCovers,
+              onProgress = { progress -> _scanProgress.value = progress },
+            )
+          refreshCacheAndPasswords()
+          emitSnackbar(
+            app.getString(
+              R.string.scan_done_message,
+              summary.zipsFound,
+              summary.thumbnailsCreated,
+            )
+          )
+        } catch (_: CancellationException) {
+          refreshCacheAndPasswords()
+          emitSnackbar(app.getString(R.string.scan_cancelled_message))
+        } finally {
+          _scanProgress.value = null
+          _isRefreshing.value = false
+          scanJob = null
+        }
       }
-    }
+  }
+
+  fun cancelScan() {
+    scanJob?.cancel()
   }
 
   private fun takePersistableReadPermission(uri: Uri) {
@@ -632,6 +827,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
   private suspend fun refreshCacheAndPasswords() {
     _cacheSizeBytes.value = repository.getCacheSizeBytes()
     _savedPasswords.value = repository.getSavedPasswords()
+    _passwordStatus.value = repository.getPasswordStatus()
   }
 
   private fun emitSnackbar(message: String) {
@@ -659,6 +855,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
   }
 
   override fun onCleared() {
+    scanJob?.cancel()
     _activeReader.value?.session?.close()
     _passwordPrompt.value?.session?.close()
     super.onCleared()
@@ -692,6 +889,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     val selectedFolder: FolderEntity?,
     val isSearchActive: Boolean,
     val searchQuery: String,
+    val hasAllFilesAccess: Boolean,
   )
 
   private data class OverlayStateA(
@@ -702,12 +900,30 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     val cacheSizeBytes: Long,
   )
 
+  private data class SheetFlags(
+    val showSort: Boolean,
+    val showHistory: Boolean,
+    val showSettings: Boolean,
+    val showFolderPermission: Boolean,
+  )
+
+  private data class PwdDialogFlags(
+    val showPublicConfirm: Boolean,
+    val showLegacyMigration: Boolean,
+    val showExportConfirm: Boolean,
+  )
+
   private data class OverlayStateB(
-    val showSortSheet: Boolean,
-    val showHistorySheet: Boolean,
-    val showSettingsSheet: Boolean,
-    val showFolderPermissionDialog: Boolean,
+    val sheets: SheetFlags,
+    val pwdFlags: PwdDialogFlags,
     val infoBook: BookEntity?,
+    val errorMessage: String?,
+  )
+
+  private data class PasswordMeta(
+    val entries: List<SavedPasswordEntry>,
+    val status: PasswordStoreStatus,
+    val importPreview: ParsedImportPreview?,
   )
 
   companion object {

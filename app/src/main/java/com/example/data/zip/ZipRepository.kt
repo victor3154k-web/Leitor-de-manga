@@ -13,6 +13,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.Collections
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -20,10 +21,19 @@ import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.exception.ZipException
 import net.lingala.zip4j.model.FileHeader
 
+data class FileMeta(
+  val displayName: String,
+  val sizeBytes: Long,
+  val lastModified: Long,
+)
+
 data class ZipInspectionMeta(
   val displayName: String,
   val fileSizeBytes: Long,
+  val lastModified: Long,
+  val contentSignature: String,
   val pageCount: Int,
+  val imageFormats: String,
   val isEncrypted: Boolean,
   val coverPath: String?,
   val matchedPassword: String? = null,
@@ -33,6 +43,7 @@ data class ScannedZipEntry(
   val uri: Uri,
   val displayName: String,
   val fileSizeBytes: Long,
+  val lastModified: Long = 0L,
   val parentFolderUri: String? = null,
   val parentFolderName: String? = null,
 )
@@ -56,17 +67,26 @@ class ZipRepository(private val context: Context) {
   private val coversDir: File
     get() = File(context.filesDir, "covers").apply { mkdirs() }
 
-  /** Cleans up any leftover temp ZIP copies from previous crashed/killed sessions. */
+  /** Tracks cache file absolute paths actively used by open reader sessions. */
+  private val activeCachePaths: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
+
+  /** Removes orphaned temp ZIP copies while safely sparing active session cache files. */
   suspend fun cleanupTempZipCache() =
     withContext(Dispatchers.IO) {
       zipCacheDir.listFiles()?.forEach { file ->
-        runCatching { file.delete() }
+        if (file.absolutePath !in activeCachePaths) {
+          runCatching { file.delete() }
+        }
       }
     }
 
   suspend fun clearAllCaches() =
     withContext(Dispatchers.IO) {
-      zipCacheDir.listFiles()?.forEach { runCatching { it.delete() } }
+      zipCacheDir.listFiles()?.forEach { file ->
+        if (file.absolutePath !in activeCachePaths) {
+          runCatching { file.delete() }
+        }
+      }
       coversDir.listFiles()?.forEach { runCatching { it.delete() } }
     }
 
@@ -93,19 +113,27 @@ class ZipRepository(private val context: Context) {
       }
     }
 
-  suspend fun queryDisplayNameAndSize(uri: Uri): Pair<String, Long>? =
+  suspend fun queryFileMeta(uri: Uri): FileMeta? =
     withContext(Dispatchers.IO) {
       if (uri.scheme == "file") {
         val path = uri.path ?: return@withContext null
         val file = File(path)
         if (!file.exists()) return@withContext null
-        return@withContext file.name to file.length()
+        return@withContext FileMeta(
+          displayName = file.name,
+          sizeBytes = file.length(),
+          lastModified = file.lastModified(),
+        )
       }
       try {
         context.contentResolver
           .query(
             uri,
-            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+            arrayOf(
+              OpenableColumns.DISPLAY_NAME,
+              OpenableColumns.SIZE,
+              DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+            ),
             null,
             null,
             null,
@@ -114,12 +142,15 @@ class ZipRepository(private val context: Context) {
             if (!cursor.moveToFirst()) return@withContext null
             val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
             val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+            val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
             val name =
               if (nameIdx >= 0 && !cursor.isNull(nameIdx)) cursor.getString(nameIdx)
               else uri.lastPathSegment?.substringAfterLast('/') ?: "livro.zip"
             val size =
               if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) cursor.getLong(sizeIdx) else -1L
-            name to size
+            val mod =
+              if (modIdx >= 0 && !cursor.isNull(modIdx)) cursor.getLong(modIdx) else 0L
+            FileMeta(displayName = name, sizeBytes = size, lastModified = mod)
           }
       } catch (_: Exception) {
         null
@@ -127,72 +158,109 @@ class ZipRepository(private val context: Context) {
     }
 
   /**
-   * Opens a ZIP into a temporary cache copy and tries [candidatePasswords] automatically
-   * if encrypted so users only ever need to enter each password once.
+   * Opens a ZIP archive efficiently:
+   * - Local `file://` URIs are opened directly with ZERO cache copy.
+   * - SAF `content://` URIs reuse a signature-matched cached copy when size/lastModified
+   *   are unchanged, and invalidate stale caches automatically.
    */
   suspend fun openZipSession(uri: Uri, candidatePasswords: List<String> = emptyList()): OpenZipResult =
     withContext(Dispatchers.IO) {
-      val info = queryDisplayNameAndSize(uri)
+      val meta = queryFileMeta(uri)
         ?: return@withContext OpenZipResult.Failed(ZipError.FileNotAccessible)
-      val (displayName, reportedSize) = info
+      val cleanTitle = cleanBookTitle(meta.displayName)
+      val signature = computeContentSignature(cleanTitle, meta.sizeBytes, meta.lastModified)
 
-      val usableSpace = runCatching { zipCacheDir.usableSpace }.getOrDefault(0L)
-      val safetyMargin = 16L * 1024L * 1024L
-      if (reportedSize > 0L && usableSpace > 0L && reportedSize + safetyMargin > usableSpace) {
-        return@withContext OpenZipResult.Failed(ZipError.InsufficientSpace)
-      }
+      val isDirectLocalFile = uri.scheme == "file" && uri.path != null
+      val backingFile: File
+      val shouldDeleteOnClose: Boolean
 
-      val tempFile = File(zipCacheDir, "book_${UUID.randomUUID()}.zip")
-      try {
-        copyUriToFile(uri, tempFile)
-      } catch (e: IOException) {
-        runCatching { tempFile.delete() }
-        return@withContext if (isNoSpaceError(e)) {
-          OpenZipResult.Failed(ZipError.InsufficientSpace)
-        } else {
-          OpenZipResult.Failed(ZipError.FileNotAccessible)
+      if (isDirectLocalFile) {
+        val local = File(uri.path!!)
+        if (!local.exists() || !local.canRead()) {
+          return@withContext OpenZipResult.Failed(ZipError.FileNotAccessible)
         }
-      } catch (_: SecurityException) {
-        runCatching { tempFile.delete() }
-        return@withContext OpenZipResult.Failed(ZipError.FileNotAccessible)
+        backingFile = local
+        shouldDeleteOnClose = false
+      } else {
+        val cachedForSig = cacheFileForSignature(uri.toString(), meta.sizeBytes, meta.lastModified)
+        if (cachedForSig.exists() && cachedForSig.length() > 0L && (meta.sizeBytes <= 0L || cachedForSig.length() == meta.sizeBytes)) {
+          backingFile = cachedForSig
+          shouldDeleteOnClose = false
+        } else {
+          // Remove stale cached copies of this same URI before copying
+          removeStaleCachesForUri(uri.toString())
+
+          val usableSpace = runCatching { zipCacheDir.usableSpace }.getOrDefault(0L)
+          val safetyMargin = 16L * 1024L * 1024L
+          if (meta.sizeBytes > 0L && usableSpace > 0L && meta.sizeBytes + safetyMargin > usableSpace) {
+            return@withContext OpenZipResult.Failed(ZipError.InsufficientSpace)
+          }
+
+          val target = cachedForSig
+          try {
+            copyUriToFile(uri, target)
+          } catch (e: IOException) {
+            runCatching { target.delete() }
+            return@withContext if (isNoSpaceError(e)) {
+              OpenZipResult.Failed(ZipError.InsufficientSpace)
+            } else {
+              OpenZipResult.Failed(ZipError.FileNotAccessible)
+            }
+          } catch (_: SecurityException) {
+            runCatching { target.delete() }
+            return@withContext OpenZipResult.Failed(ZipError.FileNotAccessible)
+          }
+          backingFile = target
+          // Keep reusable cache only for moderately sized files; delete huge one-off copies on close
+          shouldDeleteOnClose = backingFile.length() > MAX_REUSABLE_CACHE_BYTES
+        }
       }
 
-      if (!tempFile.exists() || tempFile.length() == 0L) {
-        runCatching { tempFile.delete() }
+      if (!backingFile.exists() || backingFile.length() == 0L) {
+        if (!isDirectLocalFile) runCatching { backingFile.delete() }
         return@withContext OpenZipResult.Failed(ZipError.CorruptedZip)
       }
 
       val zipFile =
         try {
-          ZipFile(tempFile)
+          ZipFile(backingFile)
         } catch (_: Exception) {
-          runCatching { tempFile.delete() }
+          if (!isDirectLocalFile) runCatching { backingFile.delete() }
           return@withContext OpenZipResult.Failed(ZipError.CorruptedZip)
         }
 
       try {
         if (!zipFile.isValidZipFile) {
           runCatching { zipFile.close() }
-          runCatching { tempFile.delete() }
+          if (!isDirectLocalFile) runCatching { backingFile.delete() }
           return@withContext OpenZipResult.Failed(ZipError.CorruptedZip)
         }
 
-        val webpHeaders = extractSortedWebpHeaders(zipFile)
-        if (webpHeaders.isEmpty()) {
+        val imageHeaders = extractSortedImageHeaders(zipFile)
+        if (imageHeaders.isEmpty()) {
           runCatching { zipFile.close() }
-          runCatching { tempFile.delete() }
-          return@withContext OpenZipResult.Failed(ZipError.NoWebpImages)
+          if (!isDirectLocalFile) runCatching { backingFile.delete() }
+          return@withContext OpenZipResult.Failed(ZipError.NoSupportedImages)
         }
 
-        val isEncrypted = zipFile.isEncrypted || webpHeaders.any { it.isEncrypted }
+        val isEncrypted = zipFile.isEncrypted || imageHeaders.any { it.isEncrypted }
+        if (!isDirectLocalFile) {
+          activeCachePaths.add(backingFile.absolutePath)
+        }
+
         val session =
           ZipBookSession(
             bookUri = uri.toString(),
-            displayName = cleanBookTitle(displayName),
-            cachedFile = tempFile,
+            displayName = cleanTitle,
+            backingFile = backingFile,
             zipFile = zipFile,
-            pageHeaders = webpHeaders,
+            pageHeaders = imageHeaders,
             isEncrypted = isEncrypted,
+            fileSizeBytes = if (meta.sizeBytes > 0L) meta.sizeBytes else backingFile.length(),
+            lastModified = meta.lastModified,
+            contentSignature = signature,
+            deleteBackingFileOnClose = shouldDeleteOnClose,
+            onCloseReleased = { released -> activeCachePaths.remove(released.absolutePath) },
           )
 
         if (isEncrypted) {
@@ -214,65 +282,83 @@ class ZipRepository(private val context: Context) {
           }
           OpenZipResult.NeedsPassword(session)
         } else {
-          val coverPath = generateAndSaveCover(uri.toString(), zipFile, webpHeaders.first())
+          val coverPath = generateAndSaveCover(uri.toString(), zipFile, imageHeaders.first())
           OpenZipResult.Ready(session, coverPath)
         }
       } catch (_: ZipException) {
+        activeCachePaths.remove(backingFile.absolutePath)
         runCatching { zipFile.close() }
-        runCatching { tempFile.delete() }
+        if (!isDirectLocalFile) runCatching { backingFile.delete() }
         OpenZipResult.Failed(ZipError.CorruptedZip)
       } catch (_: Exception) {
+        activeCachePaths.remove(backingFile.absolutePath)
         runCatching { zipFile.close() }
-        runCatching { tempFile.delete() }
+        if (!isDirectLocalFile) runCatching { backingFile.delete() }
         OpenZipResult.Failed(ZipError.CorruptedZip)
       }
     }
 
   /**
-   * Scans a discovered ZIP (from a SAF folder or library) to verify it contains .webp images,
-   * automatically tries [candidatePasswords] if encrypted, and creates a thumbnail from the
-   * first .webp image inside the ZIP. Immediately deletes the temporary cache copy afterward.
+   * Inspects a discovered ZIP (zero-copy for local files!) to fetch page count,
+   * image formats summary, encryption flag, and cover thumbnail.
    */
   suspend fun inspectZipMetadata(
     uri: Uri,
     fallbackName: String,
     sizeHint: Long,
+    lastModifiedHint: Long = 0L,
     candidatePasswords: List<String> = emptyList(),
   ): ZipInspectionMeta? =
     withContext(Dispatchers.IO) {
-      val info = queryDisplayNameAndSize(uri)
-      val rawName = info?.first ?: fallbackName
-      val size = info?.second?.takeIf { it > 0L } ?: sizeHint.coerceAtLeast(0L)
+      val info = queryFileMeta(uri)
+      val rawName = info?.displayName ?: fallbackName
+      val size = info?.sizeBytes?.takeIf { it > 0L } ?: sizeHint.coerceAtLeast(0L)
+      val lastMod = info?.lastModified?.takeIf { it > 0L } ?: lastModifiedHint
+      val cleanTitle = cleanBookTitle(rawName)
+      val signature = computeContentSignature(cleanTitle, size, lastMod)
 
-      val usableSpace = runCatching { zipCacheDir.usableSpace }.getOrDefault(0L)
-      val maxScanCopySize = 180L * 1024L * 1024L
-      if (size > maxScanCopySize) {
-        return@withContext null
-      }
-      if (size > 0L && usableSpace > 0L && size + (24L * 1024L * 1024L) > usableSpace) {
-        return@withContext null
+      val isDirectLocalFile = uri.scheme == "file" && uri.path != null
+      val targetFile: File
+      val deleteAfter: Boolean
+
+      if (isDirectLocalFile) {
+        val local = File(uri.path!!)
+        if (!local.exists() || !local.canRead()) return@withContext null
+        targetFile = local
+        deleteAfter = false
+      } else {
+        val usableSpace = runCatching { zipCacheDir.usableSpace }.getOrDefault(0L)
+        val maxScanCopySize = 180L * 1024L * 1024L
+        if (size > maxScanCopySize) return@withContext null
+        if (size > 0L && usableSpace > 0L && size + (24L * 1024L * 1024L) > usableSpace) {
+          return@withContext null
+        }
+        targetFile = File(zipCacheDir, "scan_${UUID.randomUUID()}.zip")
+        deleteAfter = true
       }
 
-      val tempFile = File(zipCacheDir, "scan_${UUID.randomUUID()}.zip")
       try {
-        copyUriToFile(uri, tempFile)
-        val zipFile = ZipFile(tempFile)
+        if (deleteAfter) {
+          copyUriToFile(uri, targetFile)
+        }
+        val zipFile = ZipFile(targetFile)
         zipFile.use { zf ->
           if (!zf.isValidZipFile) return@withContext null
-          val webpHeaders = extractSortedWebpHeaders(zf)
-          if (webpHeaders.isEmpty()) return@withContext null
+          val headers = extractSortedImageHeaders(zf)
+          if (headers.isEmpty()) return@withContext null
 
-          val isEncrypted = zf.isEncrypted || webpHeaders.any { it.isEncrypted }
+          val formats = NaturalOrderComparator.summarizeFormats(headers.map { it.fileName })
+          val isEncrypted = zf.isEncrypted || headers.any { it.isEncrypted }
           var matchedPassword: String? = null
+
           val coverPath =
             if (!isEncrypted) {
-              generateAndSaveCover(uri.toString(), zf, webpHeaders.first())
+              generateAndSaveCover(uri.toString(), zf, headers.first())
             } else {
-              // Automatically try saved passwords so thumbnails generate for unlocked ZIPs too
               var generatedCover: String? = null
               for (candidate in candidatePasswords) {
                 val chars = candidate.toCharArray()
-                val attempt = tryGenerateEncryptedCover(uri.toString(), zf, webpHeaders.first(), chars)
+                val attempt = tryGenerateEncryptedCover(uri.toString(), zf, headers.first(), chars)
                 chars.fill('\u0000')
                 if (attempt != null) {
                   generatedCover = attempt
@@ -284,9 +370,12 @@ class ZipRepository(private val context: Context) {
             }
 
           ZipInspectionMeta(
-            displayName = cleanBookTitle(rawName),
-            fileSizeBytes = if (size > 0L) size else tempFile.length(),
-            pageCount = webpHeaders.size,
+            displayName = cleanTitle,
+            fileSizeBytes = if (size > 0L) size else targetFile.length(),
+            lastModified = lastMod,
+            contentSignature = signature,
+            pageCount = headers.size,
+            imageFormats = formats,
             isEncrypted = isEncrypted,
             coverPath = coverPath,
             matchedPassword = matchedPassword,
@@ -295,15 +384,12 @@ class ZipRepository(private val context: Context) {
       } catch (_: Exception) {
         null
       } finally {
-        runCatching { if (tempFile.exists()) tempFile.delete() }
+        if (deleteAfter) {
+          runCatching { if (targetFile.exists()) targetFile.delete() }
+        }
       }
     }
 
-  /**
-   * Walks external device storage (when all-files access is granted) to find every .zip file,
-   * automatically skipping protected system folders (Android/data, Android/obb), hidden dot folders,
-   * and __MACOSX metadata directories.
-   */
   suspend fun scanAllDeviceZips(): List<ScannedZipEntry> =
     withContext(Dispatchers.IO) {
       val root = Environment.getExternalStorageDirectory()
@@ -324,10 +410,7 @@ class ZipRepository(private val context: Context) {
           val name = child.name
           if (child.isDirectory) {
             if (name.startsWith(".") || name.equals("__MACOSX", ignoreCase = true)) continue
-            if (
-              name.equals("Android", ignoreCase = true) && depth == 0
-            ) {
-              // Skip Android/data, Android/obb; only scan Android/media if accessible
+            if (name.equals("Android", ignoreCase = true) && depth == 0) {
               val mediaDir = File(child, "media")
               if (mediaDir.exists() && mediaDir.isDirectory && mediaDir.canRead()) {
                 queue.add(mediaDir to (depth + 2))
@@ -342,6 +425,7 @@ class ZipRepository(private val context: Context) {
                 uri = Uri.fromFile(child),
                 displayName = name,
                 fileSizeBytes = child.length(),
+                lastModified = child.lastModified(),
                 parentFolderUri = parent?.let { Uri.fromFile(it).toString() },
                 parentFolderName =
                   if (parent == null || parent == root) "Armazenamento interno"
@@ -354,9 +438,6 @@ class ZipRepository(private val context: Context) {
       results
     }
 
-  /**
-   * Scans a SAF directory tree recursively (up to depth 4) using DocumentsContract queries.
-   */
   suspend fun scanFolderForZips(treeUri: Uri): List<ScannedZipEntry> =
     withContext(Dispatchers.IO) {
       val results = mutableListOf<ScannedZipEntry>()
@@ -374,6 +455,7 @@ class ZipRepository(private val context: Context) {
           DocumentsContract.Document.COLUMN_DISPLAY_NAME,
           DocumentsContract.Document.COLUMN_MIME_TYPE,
           DocumentsContract.Document.COLUMN_SIZE,
+          DocumentsContract.Document.COLUMN_LAST_MODIFIED,
         )
 
       while (queue.isNotEmpty() && results.size < 500) {
@@ -387,12 +469,14 @@ class ZipRepository(private val context: Context) {
             val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
             val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
             val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+            val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
 
             while (cursor.moveToNext()) {
               val childId = if (idIdx >= 0) cursor.getString(idIdx) ?: continue else continue
               val name = if (nameIdx >= 0) cursor.getString(nameIdx) ?: "" else ""
               val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx) ?: "" else ""
               val size = if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) cursor.getLong(sizeIdx) else 0L
+              val mod = if (modIdx >= 0 && !cursor.isNull(modIdx)) cursor.getLong(modIdx) else 0L
 
               if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                 if (!name.equals("__MACOSX", ignoreCase = true) && !name.startsWith(".")) {
@@ -404,12 +488,12 @@ class ZipRepository(private val context: Context) {
                   mime == "application/x-zip-compressed"
               ) {
                 val childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
-                results.add(ScannedZipEntry(childUri, name.ifBlank { "livro.zip" }, size))
+                results.add(ScannedZipEntry(childUri, name.ifBlank { "livro.zip" }, size, mod))
               }
             }
           }
         } catch (_: Exception) {
-          // Continue scanning other directories even if one fails
+          // Continue scanning other directories
         }
       }
       results
@@ -431,9 +515,15 @@ class ZipRepository(private val context: Context) {
     }.getOrElse { "Pasta" }
   }
 
-  private fun extractSortedWebpHeaders(zipFile: ZipFile): List<FileHeader> {
+  private fun extractSortedImageHeaders(zipFile: ZipFile): List<FileHeader> {
     return zipFile.fileHeaders
-      .filter { NaturalOrderComparator.isValidWebpEntry(it.fileName, it.isDirectory) }
+      .filter {
+        NaturalOrderComparator.isValidImageEntry(
+          rawName = it.fileName,
+          isDirectory = it.isDirectory,
+          uncompressedSize = it.uncompressedSize,
+        )
+      }
       .sortedWith { a, b -> NaturalOrderComparator.compare(a.fileName, b.fileName) }
   }
 
@@ -514,6 +604,21 @@ class ZipRepository(private val context: Context) {
     }
   }
 
+  private fun cacheFileForSignature(uriStr: String, size: Long, lastMod: Long): File {
+    val uriPrefix = sha256Short(uriStr)
+    val verHash = sha256Short("$size:$lastMod").take(8)
+    return File(zipCacheDir, "uri_${uriPrefix}_$verHash.zip")
+  }
+
+  private fun removeStaleCachesForUri(uriStr: String) {
+    val prefix = "uri_${sha256Short(uriStr)}_"
+    zipCacheDir.listFiles()?.forEach { file ->
+      if (file.name.startsWith(prefix) && file.absolutePath !in activeCachePaths) {
+        runCatching { file.delete() }
+      }
+    }
+  }
+
   private fun isNoSpaceError(e: Throwable): Boolean {
     val msg = e.message?.lowercase() ?: ""
     return msg.contains("enospc") ||
@@ -522,14 +627,21 @@ class ZipRepository(private val context: Context) {
       msg.contains("insufficient")
   }
 
-  private fun sha256Short(value: String): String {
-    val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
-    return digest.take(12).joinToString("") { "%02x".format(it) }
-  }
-
   companion object {
+    private const val MAX_REUSABLE_CACHE_BYTES = 180L * 1024L * 1024L
+
     fun cleanBookTitle(rawFileName: String): String {
       return rawFileName.removeSuffix(".zip").removeSuffix(".ZIP").ifBlank { rawFileName }
+    }
+
+    fun computeContentSignature(cleanTitle: String, sizeBytes: Long, lastModified: Long): String {
+      val base = "${cleanTitle.trim().lowercase()}|$sizeBytes|$lastModified"
+      return sha256Short(base)
+    }
+
+    fun sha256Short(value: String): String {
+      val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+      return digest.take(12).joinToString("") { "%02x".format(it) }
     }
   }
 }

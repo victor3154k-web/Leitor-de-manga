@@ -76,6 +76,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.BookEntity
+import com.example.data.local.PasswordStoreStatus
 import com.example.data.local.SavedPasswordEntry
 import com.example.data.model.AppSettings
 import com.example.data.model.SortOption
@@ -436,11 +437,19 @@ fun SettingsBottomSheet(
   settings: AppSettings,
   cacheSizeBytes: Long,
   savedPasswords: List<SavedPasswordEntry>,
-  passwordFilePath: String,
+  passwordStatus: PasswordStoreStatus,
   onToggleRtl: (Boolean) -> Unit,
   onToggleTapEdges: (Boolean) -> Unit,
   onToggleKeepScreenOn: (Boolean) -> Unit,
   onTogglePureBlackBg: (Boolean) -> Unit,
+  onSwitchToProtected: () -> Unit,
+  onRequestSwitchToPublic: () -> Unit,
+  onChangePublicFolder: () -> Unit,
+  onUpdatePublicFileName: (String) -> Unit,
+  onOpenLegacyMigration: () -> Unit,
+  onResetKeystore: () -> Unit,
+  onImportPasswords: () -> Unit,
+  onRequestExportPasswords: () -> Unit,
   onRescanAll: () -> Unit,
   onRemovePassword: (SavedPasswordEntry) -> Unit,
   onClearPasswords: () -> Unit,
@@ -513,106 +522,20 @@ fun SettingsBottomSheet(
         color = BorderHairline,
       )
 
-      // Saved passwords section (files/senhas.txt in app's private data folder)
-      Text(
-        text = stringResource(R.string.settings_section_passwords).uppercase(),
-        style = MaterialTheme.typography.labelSmall,
-        color = AccentSilver,
+      PasswordManagementSection(
+        status = passwordStatus,
+        savedPasswords = savedPasswords,
+        onSwitchToProtected = onSwitchToProtected,
+        onRequestSwitchToPublic = onRequestSwitchToPublic,
+        onChangePublicFolder = onChangePublicFolder,
+        onUpdatePublicFileName = onUpdatePublicFileName,
+        onOpenLegacyMigration = onOpenLegacyMigration,
+        onResetKeystore = onResetKeystore,
+        onImportPasswords = onImportPasswords,
+        onRequestExportPasswords = onRequestExportPasswords,
+        onRemovePassword = onRemovePassword,
+        onClearPasswords = onClearPasswords,
       )
-      Spacer(modifier = Modifier.height(6.dp))
-      Text(
-        text = stringResource(R.string.settings_passwords_file_hint),
-        style = MaterialTheme.typography.bodyMedium,
-        color = TextSecondary,
-      )
-      Spacer(modifier = Modifier.height(6.dp))
-      Text(
-        text = passwordFilePath,
-        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-        color = TextMuted,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-      )
-      Spacer(modifier = Modifier.height(10.dp))
-
-      if (savedPasswords.isEmpty()) {
-        Surface(
-          shape = RoundedCornerShape(12.dp),
-          color = SurfaceCardSubtle,
-          border = BorderStroke(1.dp, BorderSubtle),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Key,
-              contentDescription = null,
-              tint = TextMuted,
-              modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-              text = stringResource(R.string.settings_passwords_count_zero),
-              style = MaterialTheme.typography.bodyMedium,
-              color = TextSecondary,
-            )
-          }
-        }
-      } else {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          savedPasswords.take(6).forEach { entry ->
-            Surface(
-              shape = RoundedCornerShape(12.dp),
-              color = SurfaceCardSubtle,
-              border = BorderStroke(1.dp, BorderSubtle),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Row(
-                modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.Key,
-                  contentDescription = null,
-                  tint = AccentSilver,
-                  modifier = Modifier.size(16.dp),
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(
-                    text = entry.displayName,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                  Text(
-                    text = "•".repeat(entry.password.length.coerceIn(4, 12)),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextMuted,
-                  )
-                }
-                IconButton(onClick = { onRemovePassword(entry) }) {
-                  Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = stringResource(R.string.action_remove),
-                    tint = TextSecondary,
-                    modifier = Modifier.size(18.dp),
-                  )
-                }
-              }
-            }
-          }
-          TextButton(
-            onClick = onClearPasswords,
-            modifier = Modifier.align(Alignment.End).testTag("clear_passwords_button"),
-          ) {
-            Text(stringResource(R.string.settings_passwords_clear), color = ErrorTone)
-          }
-        }
-      }
 
       HorizontalDivider(
         modifier = Modifier.padding(vertical = 14.dp),
@@ -779,6 +702,12 @@ fun BookInfoDialog(
           label = stringResource(R.string.info_pages),
           value = if (book.pageCount > 0) book.pageCount.toString() else "—",
         )
+        if (book.imageFormats.isNotBlank()) {
+          InfoRow(
+            label = stringResource(R.string.info_formats),
+            value = book.imageFormats,
+          )
+        }
         InfoRow(
           label = stringResource(R.string.info_progress),
           value =
