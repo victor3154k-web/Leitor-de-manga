@@ -3,19 +3,16 @@ package com.example.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
@@ -61,6 +58,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
 import com.example.ui.components.AppIcons
+import com.example.ui.components.NavTabFxOverlay
+import com.example.ui.components.areSystemAnimatorsEnabled
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -75,8 +74,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -578,7 +579,7 @@ fun BooksCollectionContent(
       Box(modifier = Modifier.fillMaxSize())
     } else if (books.isEmpty()) {
       Box(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 96.dp),
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
         contentAlignment = Alignment.Center,
       ) {
         EmptyStateView(
@@ -595,7 +596,7 @@ fun BooksCollectionContent(
       LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(columnsCount),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 112.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize(),
@@ -614,7 +615,7 @@ fun BooksCollectionContent(
     } else {
       LazyColumn(
         state = listState,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 112.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize(),
       ) {
@@ -743,30 +744,33 @@ fun FoldersTabContent(
 }
 
 /**
- * Floating monochrome capsule dock with smooth GPU-layered icon animations.
+ * Fixed full-width One UI-style bottom navigation bar modeled directly after
+ * Reprodutor-de-video-:
+ * - 3 equal-width vertical tabs with always-visible labels (zero reflow)
+ * - 60x32dp active capsule pill with elastic pop animation
+ * - Press anticipation (0.84x in 85ms down, 145ms spring up)
+ * - Per-tab expressive icon motion & zero-allocation Canvas burst FX (0% cost at rest)
  */
+private val NavEaseOut = CubicBezierEasing(0.16f, 0.84f, 0.44f, 1.0f)
+private val NavOvershoot = CubicBezierEasing(0.34f, 1.45f, 0.64f, 1.0f)
+
 @Composable
 fun LeitorFloatingDock(
   selectedTab: AppTab,
   onSelectTab: (AppTab) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  Box(
-    modifier =
-      modifier.fillMaxWidth()
-        .windowInsetsPadding(WindowInsets.navigationBars)
-        .padding(horizontal = 20.dp, vertical = 12.dp),
-    contentAlignment = Alignment.Center,
+  Surface(
+    color = SurfaceBottomDock,
+    shadowElevation = 8.dp,
+    modifier = modifier.fillMaxWidth(),
   ) {
-    Surface(
-      shape = RoundedCornerShape(26.dp),
-      color = SurfaceBottomDock,
-      border = BorderStroke(1.dp, BorderStrong.copy(alpha = 0.75f)),
-      shadowElevation = 4.dp,
-    ) {
+    Column(modifier = Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)) {
+      Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(BorderHairline))
       Row(
-        modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier =
+          Modifier.fillMaxWidth()
+            .padding(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         DockTabItem(
@@ -776,7 +780,7 @@ fun LeitorFloatingDock(
           selectedIcon = AppIcons.MenuBook,
           unselectedIcon = AppIcons.MenuBookOutlined,
           onClick = { onSelectTab(AppTab.BOOKS) },
-          modifier = Modifier.testTag("nav_tab_books"),
+          modifier = Modifier.weight(1f).testTag("nav_tab_books"),
         )
         DockTabItem(
           tab = AppTab.FOLDERS,
@@ -785,7 +789,7 @@ fun LeitorFloatingDock(
           selectedIcon = AppIcons.Folder,
           unselectedIcon = AppIcons.FolderOutlined,
           onClick = { onSelectTab(AppTab.FOLDERS) },
-          modifier = Modifier.testTag("nav_tab_folders"),
+          modifier = Modifier.weight(1f).testTag("nav_tab_folders"),
         )
         DockTabItem(
           tab = AppTab.FAVORITES,
@@ -794,7 +798,7 @@ fun LeitorFloatingDock(
           selectedIcon = Icons.Rounded.Star,
           unselectedIcon = AppIcons.StarOutline,
           onClick = { onSelectTab(AppTab.FAVORITES) },
-          modifier = Modifier.testTag("nav_tab_favorites"),
+          modifier = Modifier.weight(1f).testTag("nav_tab_favorites"),
         )
       }
     }
@@ -813,68 +817,130 @@ private fun DockTabItem(
 ) {
   val interactionSource = remember { MutableInteractionSource() }
   val isPressed by interactionSource.collectIsPressedAsState()
-  val pressScaleState =
-    animateFloatAsState(
-      targetValue = if (isPressed) AppMotion.PressScale else 1f,
-      animationSpec = AppMotion.PressSpring,
-      label = "dock_press",
-    )
+  var fxTrigger by remember { mutableIntStateOf(0) }
+  var prevSelected by remember { androidx.compose.runtime.mutableStateOf(selected) }
 
-  Row(
+  val pressScale = remember { Animatable(1f) }
+  LaunchedEffect(isPressed) {
+    if (!areSystemAnimatorsEnabled()) {
+      pressScale.snapTo(1f)
+      return@LaunchedEffect
+    }
+    if (isPressed) {
+      pressScale.animateTo(
+        targetValue = 0.84f,
+        animationSpec = tween(durationMillis = 85, easing = NavEaseOut),
+      )
+    } else {
+      pressScale.animateTo(
+        targetValue = 1f,
+        animationSpec = tween(durationMillis = 145, easing = NavOvershoot),
+      )
+    }
+  }
+
+  val pillScaleX = remember { Animatable(1f) }
+  val pillScaleY = remember { Animatable(1f) }
+  val pillAlpha = remember { Animatable(if (selected) 1f else 0f) }
+
+  LaunchedEffect(selected) {
+    val becameSelected = selected && !prevSelected
+    prevSelected = selected
+    if (becameSelected) {
+      fxTrigger++
+    }
+    if (!areSystemAnimatorsEnabled()) {
+      pillScaleX.snapTo(1f)
+      pillScaleY.snapTo(1f)
+      pillAlpha.snapTo(if (selected) 1f else 0f)
+      return@LaunchedEffect
+    }
+    if (becameSelected) {
+      pillScaleX.snapTo(0.56f)
+      pillScaleY.snapTo(0.84f)
+      pillAlpha.snapTo(0.4f)
+      kotlinx.coroutines.coroutineScope {
+        launch { pillScaleX.animateTo(1f, tween(240, easing = NavOvershoot)) }
+        launch { pillScaleY.animateTo(1f, tween(240, easing = NavOvershoot)) }
+        launch { pillAlpha.animateTo(1f, tween(240, easing = NavEaseOut)) }
+      }
+    } else if (!selected) {
+      pillScaleX.snapTo(1f)
+      pillScaleY.snapTo(1f)
+      pillAlpha.snapTo(0f)
+    }
+  }
+
+  Column(
     modifier =
-      modifier.height(48.dp)
-        .graphicsLayer {
-          val s = pressScaleState.value
-          scaleX = s
-          scaleY = s
-        }
-        .clip(RoundedCornerShape(20.dp))
-        .background(if (selected) AccentWhite else Color.Transparent)
+      modifier
         .clickable(
           interactionSource = interactionSource,
-          indication = ripple(color = AccentSilver),
-          onClick = onClick,
+          indication = null,
+          onClick = {
+            if (!selected) {
+              onClick()
+            } else {
+              // Tapping active tab replays the lightweight celebratory burst
+              fxTrigger++
+              onClick()
+            }
+          },
         )
-        // Constant padding prevents an abrupt width snap while the label expands/collapses
-        .padding(horizontal = 16.dp),
-    verticalAlignment = Alignment.CenterVertically,
+        .padding(vertical = 2.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.Center,
   ) {
-    AnimatedMenuTabIcon(
-      tab = tab,
-      selected = selected,
-      icon = if (selected) selectedIcon else unselectedIcon,
-      tint = if (selected) TextOnAccent else TextSecondary,
-      contentDescription = label,
-    )
-    AnimatedVisibility(
-      visible = selected,
-      enter =
-        expandHorizontally(
-          animationSpec = AppMotion.SizeEnterTween,
-          expandFrom = Alignment.Start,
-        ) + fadeIn(AppMotion.enterTween()),
-      exit =
-        shrinkHorizontally(
-          animationSpec = AppMotion.SizeExitTween,
-          shrinkTowards = Alignment.Start,
-        ) + fadeOut(AppMotion.exitTween()),
+    Box(
+      modifier = Modifier.size(width = 60.dp, height = 32.dp),
+      contentAlignment = Alignment.Center,
     ) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-          text = label,
-          style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-          color = TextOnAccent,
-          maxLines = 1,
-        )
-      }
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .graphicsLayer {
+              scaleX = pillScaleX.value
+              scaleY = pillScaleY.value
+              alpha = pillAlpha.value
+            }
+            .background(color = AccentWhite.copy(alpha = 0.14f), shape = CircleShape),
+      )
+      AnimatedMenuTabIcon(
+        tab = tab,
+        selected = selected,
+        triggerCount = fxTrigger,
+        icon = if (selected) selectedIcon else unselectedIcon,
+        tint = if (selected) AccentWhite else TextSecondary,
+        contentDescription = label,
+        pressScale = pressScale.value,
+      )
+      NavTabFxOverlay(
+        tab = tab,
+        triggerCount = fxTrigger,
+        accentColor = AccentWhite,
+      )
     }
+    Spacer(modifier = Modifier.height(4.dp))
+    Text(
+      text = label,
+      style =
+        MaterialTheme.typography.labelSmall.copy(
+          fontSize = androidx.compose.ui.unit.TextUnit(12f, androidx.compose.ui.unit.TextUnitType.Sp),
+          fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+        ),
+      color = if (selected) AccentWhite else TextSecondary,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
   }
 }
 
 /**
- * Balanced, proportional per-icon motion read strictly in graphicsLayer/draw phase
- * so every tab icon scales and breathes harmoniously at full refresh rate.
+ * Direct port of Reprodutor-de-video-'s UiAnimations.animateNavSymbol:
+ * - BOOKS: squash-and-stretch + subtle tilt + horizontal sway (420ms)
+ * - FOLDERS: buoyant hop + squash-and-stretch + swing (480ms)
+ * - FAVORITES: joyful spin + pop + gold flash settling back to AccentWhite (520ms)
+ * Strictly runs once on trigger — 0% CPU/GPU cost at rest.
  */
 @Composable
 fun AnimatedMenuTabIcon(
@@ -884,29 +950,230 @@ fun AnimatedMenuTabIcon(
   tint: Color,
   contentDescription: String,
   modifier: Modifier = Modifier,
+  triggerCount: Int = 0,
+  pressScale: Float = 1f,
 ) {
-  val selectScaleState =
-    animateFloatAsState(
-      targetValue = if (selected) AppMotion.ActiveIconScale else 1f,
-      animationSpec = AppMotion.enterTween(),
-      label = "tab_icon_scale",
-    )
+  val density = androidx.compose.ui.platform.LocalDensity.current.density
+  val scaleXAnim = remember { Animatable(1f) }
+  val scaleYAnim = remember { Animatable(1f) }
+  val transXAnim = remember { Animatable(0f) }
+  val transYAnim = remember { Animatable(0f) }
+  val rotAnim = remember { Animatable(0f) }
+  val goldFlash = remember { Animatable(0f) }
 
-  val isActiveFavorites = selected && tab == AppTab.FAVORITES
-  val shimmerTransition =
-    if (isActiveFavorites) rememberInfiniteTransition(label = "star_shimmer") else null
+  LaunchedEffect(triggerCount, selected) {
+    if (!areSystemAnimatorsEnabled()) {
+      scaleXAnim.snapTo(1f)
+      scaleYAnim.snapTo(1f)
+      transXAnim.snapTo(0f)
+      transYAnim.snapTo(0f)
+      rotAnim.snapTo(0f)
+      goldFlash.snapTo(0f)
+      return@LaunchedEffect
+    }
+    if (!selected) {
+      scaleXAnim.snapTo(0.92f)
+      scaleYAnim.snapTo(0.92f)
+      transXAnim.snapTo(0f)
+      transYAnim.snapTo(0f)
+      rotAnim.snapTo(0f)
+      goldFlash.snapTo(0f)
+      kotlinx.coroutines.coroutineScope {
+        launch { scaleXAnim.animateTo(1f, tween(170, easing = NavEaseOut)) }
+        launch { scaleYAnim.animateTo(1f, tween(170, easing = NavEaseOut)) }
+      }
+      return@LaunchedEffect
+    }
+    if (triggerCount <= 0) return@LaunchedEffect
 
-  val starBreathState =
-    shimmerTransition?.animateFloat(
-      initialValue = 0f,
-      targetValue = 1f,
-      animationSpec =
-        infiniteRepeatable(
-          animation = tween(durationMillis = AppMotion.DurationAmbient, easing = AppMotion.AmbientEase),
-          repeatMode = RepeatMode.Reverse,
-        ),
-      label = "star_breath",
-    )
+    when (tab) {
+      AppTab.BOOKS -> {
+        val d = 420
+        kotlinx.coroutines.coroutineScope {
+          launch {
+            scaleXAnim.animateTo(
+              1f,
+              keyframes {
+                durationMillis = d
+                0.72f at 0 using NavEaseOut
+                1.20f at (d * 0.28f).toInt()
+                0.95f at (d * 0.56f).toInt()
+                1.05f at (d * 0.78f).toInt()
+                1f at d
+              },
+            )
+          }
+          launch {
+            scaleYAnim.animateTo(
+              1f,
+              keyframes {
+                durationMillis = d
+                1.18f at 0 using NavEaseOut
+                0.86f at (d * 0.28f).toInt()
+                1.06f at (d * 0.56f).toInt()
+                0.97f at (d * 0.78f).toInt()
+                1f at d
+              },
+            )
+          }
+          launch {
+            transXAnim.animateTo(
+              0f,
+              keyframes {
+                durationMillis = d
+                (-3.5f * density) at 0 using NavEaseOut
+                (2.5f * density) at (d * 0.34f).toInt()
+                (-1.0f * density) at (d * 0.68f).toInt()
+                0f at d
+              },
+            )
+          }
+          launch {
+            rotAnim.animateTo(
+              0f,
+              keyframes {
+                durationMillis = d
+                -10f at 0 using NavEaseOut
+                5f at (d * 0.34f).toInt()
+                -2f at (d * 0.68f).toInt()
+                0f at d
+              },
+            )
+          }
+        }
+      }
+      AppTab.FOLDERS -> {
+        val d = 480
+        kotlinx.coroutines.coroutineScope {
+          launch {
+            scaleXAnim.animateTo(
+              1f,
+              keyframes {
+                durationMillis = d
+                1.14f at 0 using NavEaseOut
+                0.90f at (d * 0.26f).toInt()
+                1.07f at (d * 0.56f).toInt()
+                0.98f at (d * 0.80f).toInt()
+                1f at d
+              },
+            )
+          }
+          launch {
+            scaleYAnim.animateTo(
+              1f,
+              keyframes {
+                durationMillis = d
+                0.74f at 0 using NavEaseOut
+                1.26f at (d * 0.26f).toInt()
+                0.92f at (d * 0.56f).toInt()
+                1.05f at (d * 0.80f).toInt()
+                1f at d
+              },
+            )
+          }
+          launch {
+            rotAnim.animateTo(
+              0f,
+              keyframes {
+                durationMillis = d
+                -16f at 0 using NavEaseOut
+                10f at (d * 0.26f).toInt()
+                -5f at (d * 0.56f).toInt()
+                2f at (d * 0.80f).toInt()
+                0f at d
+              },
+            )
+          }
+          launch {
+            transYAnim.animateTo(
+              0f,
+              keyframes {
+                durationMillis = d
+                (2f * density) at 0 using NavEaseOut
+                (-7.5f * density) at (d * 0.32f).toInt()
+                (1.5f * density) at (d * 0.68f).toInt()
+                0f at d
+              },
+            )
+          }
+        }
+      }
+      AppTab.FAVORITES -> {
+        val d = 520
+        kotlinx.coroutines.coroutineScope {
+          launch {
+            scaleXAnim.animateTo(
+              1f,
+              keyframes {
+                durationMillis = d
+                0.64f at 0 using NavEaseOut
+                1.34f at (d * 0.26f).toInt()
+                0.91f at (d * 0.54f).toInt()
+                1.10f at (d * 0.78f).toInt()
+                1f at d
+              },
+            )
+          }
+          launch {
+            scaleYAnim.animateTo(
+              1f,
+              keyframes {
+                durationMillis = d
+                0.64f at 0 using NavEaseOut
+                1.34f at (d * 0.26f).toInt()
+                0.91f at (d * 0.54f).toInt()
+                1.10f at (d * 0.78f).toInt()
+                1f at d
+              },
+            )
+          }
+          launch {
+            rotAnim.animateTo(
+              0f,
+              keyframes {
+                durationMillis = d
+                -48f at 0 using NavEaseOut
+                16f at (d * 0.30f).toInt()
+                -6f at (d * 0.58f).toInt()
+                2f at (d * 0.80f).toInt()
+                0f at d
+              },
+            )
+          }
+          launch {
+            transYAnim.animateTo(
+              0f,
+              keyframes {
+                durationMillis = d
+                0f at 0 using NavEaseOut
+                (-6.5f * density) at (d * 0.30f).toInt()
+                (1.0f * density) at (d * 0.68f).toInt()
+                0f at d
+              },
+            )
+          }
+          launch {
+            goldFlash.animateTo(
+              0f,
+              keyframes {
+                durationMillis = d
+                0f at 0
+                1f at (d * 0.42f).toInt()
+                0f at d
+              },
+            )
+          }
+        }
+      }
+    }
+  }
+
+  val iconTint =
+    if (tab == AppTab.FAVORITES && goldFlash.value > 0.01f) {
+      androidx.compose.ui.graphics.lerp(tint, com.example.ui.theme.SparkleGold, goldFlash.value)
+    } else {
+      tint
+    }
 
   Box(
     modifier = modifier.size(24.dp),
@@ -915,15 +1182,14 @@ fun AnimatedMenuTabIcon(
     Icon(
       imageVector = icon,
       contentDescription = contentDescription,
-      tint = tint,
+      tint = iconTint,
       modifier =
-        Modifier.size(20.dp).graphicsLayer {
-          val breath = if (isActiveFavorites) (starBreathState?.value ?: 0f) else 0f
-          // Subtle, uniform range across all tabs (max ~1.09x on Favorites star)
-          val combinedScale = selectScaleState.value * (1f + breath * 0.03f)
-          scaleX = combinedScale
-          scaleY = combinedScale
-          alpha = if (selected) (0.90f + breath * 0.10f) else 0.85f
+        Modifier.size(22.dp).graphicsLayer {
+          scaleX = scaleXAnim.value * pressScale
+          scaleY = scaleYAnim.value * pressScale
+          translationX = transXAnim.value
+          translationY = transYAnim.value
+          rotationZ = rotAnim.value
         },
     )
   }

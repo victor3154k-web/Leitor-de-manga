@@ -12,7 +12,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -253,7 +258,7 @@ private fun LeitorZipApp(viewModel: LibraryViewModel) {
           snackbarHost = {
             SnackbarHost(
               hostState = snackbarHostState,
-              modifier = Modifier.padding(bottom = if (!isExpanded) 82.dp else 16.dp),
+              modifier = Modifier.padding(bottom = 12.dp),
             ) { data ->
               Snackbar(
                 snackbarData = data,
@@ -261,6 +266,14 @@ private fun LeitorZipApp(viewModel: LibraryViewModel) {
                 contentColor = TextPrimary,
                 actionColor = AccentWhite,
                 shape = RoundedCornerShape(14.dp),
+              )
+            }
+          },
+          bottomBar = {
+            if (!isExpanded) {
+              LeitorFloatingDock(
+                selectedTab = state.currentTab,
+                onSelectTab = viewModel::selectTab,
               )
             }
           },
@@ -305,10 +318,18 @@ private fun LeitorZipApp(viewModel: LibraryViewModel) {
                 val favGridState = rememberLazyGridState()
                 val favListState = rememberLazyListState()
 
-                Crossfade(
+                AnimatedContent(
                   targetState = state.currentTab,
-                  animationSpec = AppMotion.enterTween(),
-                  label = "tab_crossfade",
+                  transitionSpec = {
+                    val forward = targetState.ordinal >= initialState.ordinal
+                    val slidePx = if (forward) 36 else -36
+                    (slideInHorizontally(animationSpec = tween(190, easing = AppMotion.StandardEase)) { slidePx } +
+                      fadeIn(animationSpec = tween(190, easing = AppMotion.StandardEase)))
+                      .togetherWith(
+                        fadeOut(animationSpec = tween(120, easing = AppMotion.ExitEase))
+                      )
+                  },
+                  label = "tab_directional_slide",
                   modifier = Modifier.weight(1f),
                 ) { activeTab ->
                   when (activeTab) {
@@ -410,14 +431,6 @@ private fun LeitorZipApp(viewModel: LibraryViewModel) {
                   }
                 }
               }
-            }
-
-            if (!isExpanded) {
-              LeitorFloatingDock(
-                selectedTab = state.currentTab,
-                onSelectTab = viewModel::selectTab,
-                modifier = Modifier.align(Alignment.BottomCenter),
-              )
             }
           }
         }

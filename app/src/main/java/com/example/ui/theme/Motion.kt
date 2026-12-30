@@ -17,9 +17,9 @@ object AppMotion {
   val ExitEase = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
   val AmbientEase = CubicBezierEasing(0.45f, 0.0f, 0.55f, 1.0f)
 
-  const val DurationQuick = 140
-  const val DurationStandard = 200
-  const val DurationEmphasis = 240
+  const val DurationQuick = 120
+  const val DurationStandard = 190
+  const val DurationEmphasis = 230
   const val DurationAmbient = 1600
 
   const val PressScale = 0.92f

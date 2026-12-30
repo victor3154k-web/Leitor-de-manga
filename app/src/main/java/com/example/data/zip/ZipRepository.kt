@@ -14,8 +14,11 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.Collections
+import java.util.Locale
 import java.util.UUID
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.exception.ZipException
@@ -72,6 +75,9 @@ class ZipRepository(private val context: Context) {
   /** Tracks cache file absolute paths actively used by open reader sessions. */
   private val activeCachePaths: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
 
+  @Volatile private var lastScanResults: List<ScannedZipEntry> = emptyList()
+  @Volatile private var lastScanTimestampMs: Long = 0L
+
   /** Removes orphaned temp ZIP copies while safely sparing active session cache files. */
   suspend fun cleanupTempZipCache() =
     withContext(Dispatchers.IO) {
@@ -98,6 +104,8 @@ class ZipRepository(private val context: Context) {
       if (coverD.exists()) {
         coverD.listFiles()?.forEach { runCatching { it.delete() } }
       }
+      lastScanResults = emptyList()
+      lastScanTimestampMs = 0L
     }
 
   suspend fun getCacheSizeBytes(): Long =
@@ -402,41 +410,84 @@ class ZipRepository(private val context: Context) {
       }
     }
 
-  suspend fun scanAllDeviceZips(): List<ScannedZipEntry> =
+  /**
+   * Scans device storage using priority folders first (Downloads, Documents, Pictures, Books, etc.),
+   * skipping noisy/cache/system dirs and enforcing time, depth, and file limits with a short TTL cache
+   * to avoid redundant filesystem walks.
+   */
+  suspend fun scanAllDeviceZips(force: Boolean = false): List<ScannedZipEntry> =
     withContext(Dispatchers.IO) {
+      val now = System.currentTimeMillis()
+      if (!force && lastScanResults.isNotEmpty() && (now - lastScanTimestampMs) < SCAN_CACHE_TTL_MS) {
+        return@withContext lastScanResults
+      }
+
       val root = Environment.getExternalStorageDirectory()
       if (!root.exists() || !root.canRead()) return@withContext emptyList()
 
+      val priorityRoots =
+        listOf(
+          File(root, "Download"),
+          File(root, "Documents"),
+          File(root, "Books"),
+          File(root, "Manga"),
+          File(root, "Comics"),
+          File(root, "Pictures"),
+          File(root, "DCIM"),
+          File(root, "Android/media"),
+          root,
+        )
+
       val results = mutableListOf<ScannedZipEntry>()
       val queue = ArrayDeque<Pair<File, Int>>()
-      queue.add(root to 0)
-      val visitedPaths = mutableSetOf<String>()
+      val queuedDirs = mutableSetOf<String>()
+      val seenFiles = mutableSetOf<String>()
+      val startedAt = System.currentTimeMillis()
+      var visitedDirCount = 0
 
-      while (queue.isNotEmpty() && results.size < 1000) {
+      for (startDir in priorityRoots) {
+        if (!startDir.exists() || !startDir.isDirectory || !startDir.canRead()) continue
+        if (isRestrictedAndroidSubdir(startDir)) continue
+        val canonical = runCatching { startDir.canonicalPath }.getOrElse { startDir.absolutePath }
+        if (queuedDirs.add(canonical)) {
+          queue.add(startDir to 0)
+        }
+      }
+
+      while (queue.isNotEmpty() && results.size < MAX_SCAN_RESULTS) {
+        coroutineContext.ensureActive()
+        if (visitedDirCount >= MAX_SCAN_DIRS || (System.currentTimeMillis() - startedAt) >= MAX_SCAN_TIME_MS) {
+          break
+        }
         val (dir, depth) = queue.removeFirst()
-        val canonical = runCatching { dir.canonicalPath }.getOrElse { dir.absolutePath }
-        if (!visitedPaths.add(canonical) || depth > 8) continue
+        if (depth > MAX_SCAN_DEPTH) continue
+        visitedDirCount++
 
         val children = dir.listFiles() ?: continue
         for (child in children) {
           val name = child.name
           if (child.isDirectory) {
-            if (name.startsWith(".") || name.equals("__MACOSX", ignoreCase = true)) continue
-            if (name.equals("Android", ignoreCase = true) && depth == 0) {
-              val mediaDir = File(child, "media")
-              if (mediaDir.exists() && mediaDir.isDirectory && mediaDir.canRead()) {
-                queue.add(mediaDir to (depth + 2))
-              }
-              continue
+            if (depth >= MAX_SCAN_DEPTH) continue
+            if (name.startsWith(".")) continue
+            val lowerName = name.lowercase(Locale.ROOT)
+            if (lowerName in SKIP_DIR_NAMES) continue
+            if (isRestrictedAndroidSubdir(child)) continue
+            if (!child.canRead()) continue
+            val canonicalSub = runCatching { child.canonicalPath }.getOrElse { child.absolutePath }
+            if (queuedDirs.add(canonicalSub)) {
+              queue.add(child to (depth + 1))
             }
-            queue.add(child to (depth + 1))
           } else if (child.isFile && name.endsWith(".zip", ignoreCase = true)) {
+            val size = child.length()
+            if (size <= 0L) continue
+            val canonicalFile = runCatching { child.canonicalPath }.getOrElse { child.absolutePath }
+            if (!seenFiles.add(canonicalFile)) continue
             val parent = child.parentFile
             results.add(
               ScannedZipEntry(
                 uri = Uri.fromFile(child),
                 displayName = name,
-                fileSizeBytes = child.length(),
+                fileSizeBytes = size,
                 lastModified = child.lastModified(),
                 parentFolderUri = parent?.let { Uri.fromFile(it).toString() },
                 parentFolderName =
@@ -444,11 +495,23 @@ class ZipRepository(private val context: Context) {
                   else parent.name.ifBlank { "Pasta" },
               )
             )
+            if (results.size >= MAX_SCAN_RESULTS) break
           }
         }
       }
+
+      lastScanResults = results
+      lastScanTimestampMs = System.currentTimeMillis()
       results
     }
+
+  private fun isRestrictedAndroidSubdir(dir: File): Boolean {
+    val lowerPath = dir.absolutePath.replace('\\', '/').lowercase(Locale.ROOT)
+    return lowerPath.endsWith("/android/data") ||
+      lowerPath.endsWith("/android/obb") ||
+      lowerPath.contains("/android/data/") ||
+      lowerPath.contains("/android/obb/")
+  }
 
   suspend fun scanFolderForZips(treeUri: Uri): List<ScannedZipEntry> =
     withContext(Dispatchers.IO) {
@@ -641,6 +704,33 @@ class ZipRepository(private val context: Context) {
 
   companion object {
     private const val MAX_REUSABLE_CACHE_BYTES = 180L * 1024L * 1024L
+    private const val SCAN_CACHE_TTL_MS = 20_000L
+    private const val MAX_SCAN_RESULTS = 1_000
+    private const val MAX_SCAN_DIRS = 1_500
+    private const val MAX_SCAN_DEPTH = 6
+    private const val MAX_SCAN_TIME_MS = 10_000L
+
+    private val SKIP_DIR_NAMES =
+      setOf(
+        "__macosx",
+        "thumbnails",
+        ".thumbnails",
+        "cache",
+        "temp",
+        "tmp",
+        "lost+found",
+        "trash",
+        ".trash",
+        "ringtones",
+        "alarms",
+        "notifications",
+        "podcasts",
+        "music",
+        "audiobooks",
+        "recordings",
+        "movies",
+        "obb",
+      )
 
     fun cleanBookTitle(rawFileName: String): String {
       return rawFileName.removeSuffix(".zip").removeSuffix(".ZIP").ifBlank { rawFileName }

@@ -334,18 +334,15 @@ fun CoverThumbnail(
   val cachedInitial = remember(coverPath) {
     if (coverPath.isNullOrBlank()) null else CoverBitmapCache.get(coverPath)
   }
-  val imageBitmap by
-    produceState<ImageBitmap?>(initialValue = cachedInitial, coverPath) {
-      if (coverPath.isNullOrBlank()) {
-        value = null
-      } else {
-        val hit = CoverBitmapCache.get(coverPath)
-        if (hit != null) {
-          value = hit
-        } else {
+  val imageBitmap: ImageBitmap? =
+    if (cachedInitial != null || coverPath.isNullOrBlank() || CoverBitmapCache.hasRecentFailure(coverPath)) {
+      cachedInitial
+    } else {
+      val loaded by
+        produceState<ImageBitmap?>(initialValue = null, coverPath) {
           value = withContext(Dispatchers.IO) { CoverBitmapCache.decodeAndPut(coverPath) }
         }
-      }
+      loaded
     }
 
   Box(

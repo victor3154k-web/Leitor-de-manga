@@ -224,21 +224,25 @@ class LibraryRepository(
     var totalThumbs = 0
     val now = System.currentTimeMillis()
     val blacklisted = dao.getBlacklistSnapshot()
+    val allBooksSnapshot = dao.getAllBooksSnapshot()
+    val existingBooksByUri = allBooksSnapshot.associateBy { it.uri }.toMutableMap()
 
     if (hasAllFilesAccess) {
-      val discovered = zipRepository.scanAllDeviceZips()
+      val discovered = zipRepository.scanAllDeviceZips(force = forceRegenerate)
       val folderCounts = mutableMapOf<String, Pair<String, Int>>()
+      val discoveredFileUris = HashSet<String>(discovered.size)
 
       discovered.forEachIndexed { index, entry ->
         coroutineContext.ensureActive()
         val entryUriStr = entry.uri.toString()
+        discoveredFileUris.add(entryUriStr)
         val entrySig =
           ZipRepository.computeContentSignature(
             ZipRepository.cleanBookTitle(entry.displayName),
             entry.fileSizeBytes,
             entry.lastModified,
           )
-        val existingBook = dao.getBookByUri(entryUriStr)
+        val existingBook = existingBooksByUri[entryUriStr]
         if (
           isBlacklisted(
             uriStr = entryUriStr,
@@ -250,6 +254,7 @@ class LibraryRepository(
           if (existingBook != null) {
             existingBook.coverPath?.let { path -> runCatching { File(path).delete() } }
             dao.deleteBook(existingBook.uri)
+            existingBooksByUri.remove(existingBook.uri)
           }
           return@forEachIndexed
         }
@@ -339,18 +344,20 @@ class LibraryRepository(
               )
             }
           dao.upsertBook(book)
+          existingBooksByUri[book.uri] = book
         }
       }
 
-      val existingFolders = dao.getAllFoldersSnapshot().filter { it.uri.startsWith("file://") }
-      existingFolders.forEach { oldFolder ->
+      val existingFoldersByUri =
+        dao.getAllFoldersSnapshot().filter { it.uri.startsWith("file://") }.associateBy { it.uri }
+      existingFoldersByUri.values.forEach { oldFolder ->
         if (oldFolder.uri !in folderCounts) {
           dao.deleteFolder(oldFolder.uri)
         }
       }
       folderCounts.forEach { (folderUri, nameAndCount) ->
         val (name, count) = nameAndCount
-        val existing = dao.getFolderByUri(folderUri)
+        val existing = existingFoldersByUri[folderUri]
         dao.upsertFolder(
           FolderEntity(
             uri = folderUri,
@@ -362,16 +369,17 @@ class LibraryRepository(
         )
       }
 
-      val allExistingFileBooks = dao.getAllBooksSnapshot().filter { it.uri.startsWith("file://") }
-      allExistingFileBooks.forEach { book ->
-        val path = Uri.parse(book.uri).path
-        if (path != null && !File(path).exists()) {
-          dao.deleteBook(book.uri)
+      existingBooksByUri.values
+        .filter { it.uri.startsWith("file://") && it.uri !in discoveredFileUris }
+        .forEach { book ->
+          val path = Uri.parse(book.uri).path
+          if (path != null && !File(path).exists()) {
+            dao.deleteBook(book.uri)
+          }
         }
-      }
     }
 
-    val contentBooks = dao.getAllBooksSnapshot().filter { !it.uri.startsWith("file://") }
+    val contentBooks = existingBooksByUri.values.filter { !it.uri.startsWith("file://") }
     contentBooks.forEachIndexed { index, book ->
       coroutineContext.ensureActive()
       val uri = Uri.parse(book.uri)

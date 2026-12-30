@@ -27,6 +27,8 @@ val TextMuted = Color(0xFF70707A)
 val TextOnAccent = Color(0xFF0C0C0E)
 
 val StarActive = Color(0xFFFFFFFF)
+val SparkleGold = Color(0xFFF59E0B)
+val SparkleGlint = Color(0xFFFFF8E1)
 val ErrorTone = Color(0xFFE58A8A)
 val ErrorContainerDark = Color(0xFF2E1E20)
 val ReaderGrayBackground = Color(0xFF141418)
