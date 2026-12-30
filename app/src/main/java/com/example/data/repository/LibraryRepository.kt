@@ -8,6 +8,7 @@ import com.example.data.local.FolderEntity
 import com.example.data.local.LibraryDao
 import com.example.data.local.ParsedImportPreview
 import com.example.data.local.PasswordManager
+import com.example.data.local.PasswordStoreSnapshot
 import com.example.data.local.PasswordStoreStatus
 import com.example.data.local.SavedPasswordEntry
 import com.example.data.local.SettingsDataStore
@@ -63,6 +64,7 @@ class LibraryRepository(
   suspend fun getCacheSizeBytes(): Long = zipRepository.getCacheSizeBytes()
 
   // --- Password Manager delegation ---
+  suspend fun getPasswordSnapshot(): PasswordStoreSnapshot = passwordManager.getSnapshot()
   suspend fun getPasswordStatus(): PasswordStoreStatus = passwordManager.getStatus()
   suspend fun getSavedPasswords(): List<SavedPasswordEntry> = passwordManager.getAllEntries()
   suspend fun savePassword(bookUri: String, displayName: String, password: String): Boolean =

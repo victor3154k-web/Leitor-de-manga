@@ -61,11 +61,13 @@ sealed interface OpenZipResult {
 
 class ZipRepository(private val context: Context) {
 
-  private val zipCacheDir: File
-    get() = File(context.cacheDir, "zip_cache").apply { mkdirs() }
+  private val zipCacheDir: File by lazy {
+    File(context.cacheDir, "zip_cache").apply { if (!exists()) mkdirs() }
+  }
 
-  private val coversDir: File
-    get() = File(context.filesDir, "covers").apply { mkdirs() }
+  private val coversDir: File by lazy {
+    File(context.filesDir, "covers").apply { if (!exists()) mkdirs() }
+  }
 
   /** Tracks cache file absolute paths actively used by open reader sessions. */
   private val activeCachePaths: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
@@ -73,7 +75,9 @@ class ZipRepository(private val context: Context) {
   /** Removes orphaned temp ZIP copies while safely sparing active session cache files. */
   suspend fun cleanupTempZipCache() =
     withContext(Dispatchers.IO) {
-      zipCacheDir.listFiles()?.forEach { file ->
+      val dir = File(context.cacheDir, "zip_cache")
+      if (!dir.exists()) return@withContext
+      dir.listFiles()?.forEach { file ->
         if (file.absolutePath !in activeCachePaths) {
           runCatching { file.delete() }
         }
@@ -82,18 +86,26 @@ class ZipRepository(private val context: Context) {
 
   suspend fun clearAllCaches() =
     withContext(Dispatchers.IO) {
-      zipCacheDir.listFiles()?.forEach { file ->
-        if (file.absolutePath !in activeCachePaths) {
-          runCatching { file.delete() }
+      val cacheD = File(context.cacheDir, "zip_cache")
+      if (cacheD.exists()) {
+        cacheD.listFiles()?.forEach { file ->
+          if (file.absolutePath !in activeCachePaths) {
+            runCatching { file.delete() }
+          }
         }
       }
-      coversDir.listFiles()?.forEach { runCatching { it.delete() } }
+      val coverD = File(context.filesDir, "covers")
+      if (coverD.exists()) {
+        coverD.listFiles()?.forEach { runCatching { it.delete() } }
+      }
     }
 
   suspend fun getCacheSizeBytes(): Long =
     withContext(Dispatchers.IO) {
-      val zipBytes = zipCacheDir.listFiles()?.sumOf { it.length() } ?: 0L
-      val coverBytes = coversDir.listFiles()?.sumOf { it.length() } ?: 0L
+      val cacheD = File(context.cacheDir, "zip_cache")
+      val coverD = File(context.filesDir, "covers")
+      val zipBytes = if (cacheD.exists()) cacheD.listFiles()?.sumOf { it.length() } ?: 0L else 0L
+      val coverBytes = if (coverD.exists()) coverD.listFiles()?.sumOf { it.length() } ?: 0L else 0L
       zipBytes + coverBytes
     }
 

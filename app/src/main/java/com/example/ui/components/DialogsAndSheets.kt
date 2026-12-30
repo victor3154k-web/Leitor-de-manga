@@ -23,15 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.TravelExplore
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -167,7 +159,7 @@ fun PasswordUnlockDialog(
             IconButton(onClick = { showPassword = !showPassword }) {
               Icon(
                 imageVector =
-                  if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                  if (showPassword) AppIcons.VisibilityOff else AppIcons.Visibility,
                 contentDescription = stringResource(R.string.password_show),
                 tint = TextSecondary,
               )
@@ -358,7 +350,7 @@ fun HistoryBottomSheet(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Icon(
-          imageVector = Icons.Rounded.History,
+          imageVector = AppIcons.History,
           contentDescription = null,
           tint = AccentWhite,
           modifier = Modifier.size(22.dp),
@@ -575,7 +567,7 @@ fun SettingsBottomSheet(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Icon(
-            imageVector = Icons.Rounded.TravelExplore,
+            imageVector = AppIcons.TravelExplore,
             contentDescription = null,
             tint = AccentWhite,
             modifier = Modifier.size(22.dp),
@@ -610,7 +602,7 @@ fun SettingsBottomSheet(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Icon(
-            imageVector = Icons.Rounded.DeleteSweep,
+            imageVector = AppIcons.DeleteSweep,
             contentDescription = null,
             tint = AccentSilver,
             modifier = Modifier.size(22.dp),
@@ -780,7 +772,7 @@ fun ErrorAlertDialog(
     shape = RoundedCornerShape(22.dp),
     icon = {
       Icon(
-        imageVector = Icons.Rounded.ErrorOutline,
+        imageVector = AppIcons.ErrorOutline,
         contentDescription = null,
         tint = ErrorTone,
         modifier = Modifier.size(30.dp),
@@ -823,7 +815,7 @@ fun FolderPermissionDialog(
         contentAlignment = Alignment.Center,
       ) {
         Icon(
-          imageVector = Icons.Rounded.TravelExplore,
+          imageVector = AppIcons.TravelExplore,
           contentDescription = null,
           tint = AccentWhite,
           modifier = Modifier.size(24.dp),

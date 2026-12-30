@@ -3,14 +3,11 @@ package com.example.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
@@ -58,22 +55,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.automirrored.rounded.Sort
-import androidx.compose.material.icons.automirrored.rounded.ViewList
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.MenuBook
-import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.TravelExplore
+import com.example.ui.components.AppIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -121,6 +108,7 @@ import com.example.ui.components.LimitedAccessBanner
 import com.example.ui.theme.AccentContainer
 import com.example.ui.theme.AccentSilver
 import com.example.ui.theme.AccentWhite
+import com.example.ui.theme.AppMotion
 import com.example.ui.theme.BorderHairline
 import com.example.ui.theme.BorderStrong
 import com.example.ui.theme.BorderSubtle
@@ -176,7 +164,6 @@ fun LibraryHeader(
     }
 
   var settingsSpinTarget by remember { mutableFloatStateOf(0f) }
-  var historySpinTarget by remember { mutableFloatStateOf(0f) }
 
   Column(modifier = modifier.fillMaxWidth().padding(top = 14.dp)) {
     Row(
@@ -203,7 +190,9 @@ fun LibraryHeader(
       Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
         AnimatedContent(
           targetState = headerTitle,
-          transitionSpec = { (fadeIn(tween(180)) togetherWith fadeOut(tween(140))) },
+          transitionSpec = {
+            fadeIn(AppMotion.enterTween()) togetherWith fadeOut(AppMotion.exitTween())
+          },
           label = "header_title_anim",
         ) { title ->
           Text(
@@ -225,25 +214,21 @@ fun LibraryHeader(
         icon = if (state.isSearchActive) Icons.Rounded.Close else Icons.Rounded.Search,
         contentDescription = stringResource(R.string.action_search),
         active = state.isSearchActive,
-        iconRotation = if (state.isSearchActive) 90f else 0f,
+        crossfadeIcon = true,
         onClick = onToggleSearch,
         modifier = Modifier.testTag("header_search_button"),
       )
       HeaderUtilityIcon(
-        icon = Icons.Rounded.History,
+        icon = AppIcons.History,
         contentDescription = stringResource(R.string.action_history),
-        targetRotation = historySpinTarget,
-        onClick = {
-          historySpinTarget -= 360f
-          onOpenHistory()
-        },
+        active = state.showHistorySheet,
+        onClick = onOpenHistory,
         modifier = Modifier.testTag("header_history_button"),
       )
       HeaderUtilityIcon(
-        icon = Icons.AutoMirrored.Rounded.Sort,
+        icon = AppIcons.Sort,
         contentDescription = stringResource(R.string.action_sort),
         active = state.showSortSheet,
-        targetScale = if (state.showSortSheet) 1.12f else 1f,
         onClick = onOpenSort,
         modifier = Modifier.testTag("header_sort_button"),
       )
@@ -253,7 +238,7 @@ fun LibraryHeader(
         active = state.showSettingsSheet,
         targetRotation = settingsSpinTarget,
         onClick = {
-          settingsSpinTarget += 90f
+          settingsSpinTarget += 45f
           onOpenSettings()
         },
         modifier = Modifier.testTag("header_settings_button"),
@@ -262,8 +247,16 @@ fun LibraryHeader(
 
     AnimatedVisibility(
       visible = state.isSearchActive,
-      enter = expandVertically() + fadeIn(),
-      exit = shrinkVertically() + fadeOut(),
+      enter =
+        expandVertically(
+          animationSpec = AppMotion.SizeEnterTween,
+          expandFrom = Alignment.Top,
+        ) + fadeIn(AppMotion.enterTween()),
+      exit =
+        shrinkVertically(
+          animationSpec = AppMotion.SizeExitTween,
+          shrinkTowards = Alignment.Top,
+        ) + fadeOut(AppMotion.exitTween()),
     ) {
       val focusRequester = remember { FocusRequester() }
       LaunchedEffect(state.isSearchActive) {
@@ -322,28 +315,27 @@ private fun HeaderUtilityIcon(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
   active: Boolean = false,
-  iconRotation: Float = 0f,
-  targetRotation: Float = iconRotation,
-  targetScale: Float = 1f,
+  targetRotation: Float = 0f,
+  crossfadeIcon: Boolean = false,
 ) {
   val interactionSource = remember { MutableInteractionSource() }
   val isPressed by interactionSource.collectIsPressedAsState()
   val pressScaleState =
     animateFloatAsState(
-      targetValue = if (isPressed) 0.88f else 1f,
-      animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
+      targetValue = if (isPressed) AppMotion.PressScale else 1f,
+      animationSpec = AppMotion.PressSpring,
       label = "header_press_scale",
     )
   val animatedRotationState =
     animateFloatAsState(
       targetValue = targetRotation,
-      animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+      animationSpec = AppMotion.enterTween(AppMotion.DurationEmphasis),
       label = "header_icon_rot",
     )
   val animatedScaleState =
     animateFloatAsState(
-      targetValue = targetScale,
-      animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
+      targetValue = if (active) AppMotion.ActiveIconScale else 1f,
+      animationSpec = AppMotion.enterTween(),
       label = "header_icon_scale",
     )
 
@@ -352,30 +344,39 @@ private fun HeaderUtilityIcon(
     interactionSource = interactionSource,
     modifier = modifier,
   ) {
-    Box(
-      modifier =
-        Modifier.size(36.dp)
-          .graphicsLayer {
-            val s = pressScaleState.value
-            scaleX = s
-            scaleY = s
-          }
-          .clip(RoundedCornerShape(10.dp))
-          .background(if (active) AccentWhite else SurfaceCardSubtle),
-      contentAlignment = Alignment.Center,
-    ) {
+    val iconTint = if (active) AccentWhite else AccentSilver
+    val iconModifier =
+      Modifier.size(23.dp).graphicsLayer {
+        rotationZ = animatedRotationState.value
+        val s = pressScaleState.value * animatedScaleState.value
+        scaleX = s
+        scaleY = s
+      }
+
+    if (crossfadeIcon) {
+      AnimatedContent(
+        targetState = icon,
+        transitionSpec = {
+          (fadeIn(AppMotion.enterTween()) +
+            scaleIn(AppMotion.enterTween(), initialScale = 0.86f)) togetherWith
+            (fadeOut(AppMotion.exitTween()) +
+              scaleOut(AppMotion.exitTween(), targetScale = 0.86f))
+        },
+        label = "header_icon_swap",
+      ) { targetIcon ->
+        Icon(
+          imageVector = targetIcon,
+          contentDescription = contentDescription,
+          tint = iconTint,
+          modifier = iconModifier,
+        )
+      }
+    } else {
       Icon(
         imageVector = icon,
         contentDescription = contentDescription,
-        tint = if (active) TextOnAccent else AccentSilver,
-        modifier =
-          Modifier.size(20.dp)
-            .graphicsLayer {
-              rotationZ = animatedRotationState.value
-              val s = animatedScaleState.value
-              scaleX = s
-              scaleY = s
-            },
+        tint = iconTint,
+        modifier = iconModifier,
       )
     }
   }
@@ -407,7 +408,7 @@ fun ActionPillsRow(
     )
     ActionPillButton(
       text = stringResource(R.string.action_scan_zips),
-      icon = Icons.Rounded.TravelExplore,
+      icon = AppIcons.TravelExplore,
       onClick = onScanZips,
       isSpinning = isRefreshing,
       modifier = Modifier.testTag("pill_scan_zips"),
@@ -423,13 +424,15 @@ fun ActionPillsRow(
         AnimatedContent(
           targetState = isGridView,
           transitionSpec = {
-            (fadeIn(tween(150)) + scaleIn(initialScale = 0.8f)) togetherWith
-              (fadeOut(tween(120)) + scaleOut(targetScale = 0.8f))
+            (fadeIn(AppMotion.enterTween()) +
+              scaleIn(AppMotion.enterTween(), initialScale = 0.86f)) togetherWith
+              (fadeOut(AppMotion.exitTween()) +
+                scaleOut(AppMotion.exitTween(), targetScale = 0.86f))
           },
           label = "view_toggle_anim",
         ) { grid ->
           Icon(
-            imageVector = if (grid) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.ViewList,
+            imageVector = if (grid) AppIcons.GridView else AppIcons.ViewList,
             contentDescription = stringResource(R.string.action_toggle_view),
             tint = AccentSilver,
             modifier = Modifier.size(21.dp),
@@ -446,7 +449,19 @@ private fun ScanProgressBanner(
   scanProgress: ScanProgress?,
   onCancelScan: () -> Unit,
 ) {
-  AnimatedVisibility(visible = isRefreshing) {
+  AnimatedVisibility(
+    visible = isRefreshing,
+    enter =
+      expandVertically(
+        animationSpec = AppMotion.SizeEnterTween,
+        expandFrom = Alignment.Top,
+      ) + fadeIn(AppMotion.enterTween()),
+    exit =
+      shrinkVertically(
+        animationSpec = AppMotion.SizeExitTween,
+        shrinkTowards = Alignment.Top,
+      ) + fadeOut(AppMotion.exitTween()),
+  ) {
     Column(
       modifier =
         Modifier.fillMaxWidth()
@@ -533,6 +548,7 @@ fun BooksCollectionContent(
   continueReadingBook: BookEntity? = null,
   showLimitedAccessBanner: Boolean = false,
   onGrantAccessClick: (() -> Unit)? = null,
+  isInitialLoading: Boolean = false,
   gridState: LazyGridState = rememberLazyGridState(),
   listState: LazyListState = rememberLazyListState(),
 ) {
@@ -558,7 +574,9 @@ fun BooksCollectionContent(
       )
     }
 
-    if (books.isEmpty()) {
+    if (isInitialLoading && books.isEmpty()) {
+      Box(modifier = Modifier.fillMaxSize())
+    } else if (books.isEmpty()) {
       Box(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 96.dp),
         contentAlignment = Alignment.Center,
@@ -648,7 +666,7 @@ fun FoldersTabContent(
       emptyDesc =
         if (state.searchQuery.isNotBlank()) stringResource(R.string.empty_search_desc)
         else stringResource(R.string.empty_folder_detail_desc),
-      emptyIcon = Icons.Rounded.FolderOpen,
+      emptyIcon = AppIcons.FolderOpen,
       primaryButtonText = if (state.searchQuery.isBlank()) stringResource(R.string.action_open_file_full) else null,
       onPrimaryClick = if (state.searchQuery.isBlank()) onOpenFile else null,
       secondaryButtonText = null,
@@ -658,6 +676,7 @@ fun FoldersTabContent(
       onShowInfo = onShowInfo,
       onBlacklistBook = onBlacklistBook,
       onRemoveBook = onRemoveBook,
+      isInitialLoading = state.isInitialLoading,
       modifier = modifier,
     )
     return
@@ -670,17 +689,19 @@ fun FoldersTabContent(
       onCancelScan = onCancelScan,
     )
 
-    if (state.folders.isEmpty()) {
+    if (state.isInitialLoading && state.folders.isEmpty()) {
+      Box(modifier = Modifier.fillMaxSize())
+    } else if (state.folders.isEmpty()) {
       Box(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 96.dp),
         contentAlignment = Alignment.Center,
       ) {
         EmptyStateView(
-          icon = Icons.Rounded.Folder,
+          icon = AppIcons.Folder,
           title = stringResource(R.string.empty_folders_title),
           description = stringResource(R.string.empty_folders_desc),
-          primaryButtonText = stringResource(R.string.action_grant_permission),
-          onPrimaryClick = onRequestFolderPermission,
+          primaryButtonText = null,
+          onPrimaryClick = null,
           secondaryButtonText = null,
           onSecondaryClick = null,
         )
@@ -752,8 +773,8 @@ fun LeitorFloatingDock(
           tab = AppTab.BOOKS,
           label = stringResource(R.string.nav_books),
           selected = selectedTab == AppTab.BOOKS,
-          selectedIcon = Icons.AutoMirrored.Rounded.MenuBook,
-          unselectedIcon = Icons.Outlined.MenuBook,
+          selectedIcon = AppIcons.MenuBook,
+          unselectedIcon = AppIcons.MenuBookOutlined,
           onClick = { onSelectTab(AppTab.BOOKS) },
           modifier = Modifier.testTag("nav_tab_books"),
         )
@@ -761,8 +782,8 @@ fun LeitorFloatingDock(
           tab = AppTab.FOLDERS,
           label = stringResource(R.string.nav_folders),
           selected = selectedTab == AppTab.FOLDERS,
-          selectedIcon = Icons.Rounded.Folder,
-          unselectedIcon = Icons.Outlined.Folder,
+          selectedIcon = AppIcons.Folder,
+          unselectedIcon = AppIcons.FolderOutlined,
           onClick = { onSelectTab(AppTab.FOLDERS) },
           modifier = Modifier.testTag("nav_tab_folders"),
         )
@@ -771,7 +792,7 @@ fun LeitorFloatingDock(
           label = stringResource(R.string.nav_favorites),
           selected = selectedTab == AppTab.FAVORITES,
           selectedIcon = Icons.Rounded.Star,
-          unselectedIcon = Icons.Outlined.StarOutline,
+          unselectedIcon = AppIcons.StarOutline,
           onClick = { onSelectTab(AppTab.FAVORITES) },
           modifier = Modifier.testTag("nav_tab_favorites"),
         )
@@ -794,8 +815,8 @@ private fun DockTabItem(
   val isPressed by interactionSource.collectIsPressedAsState()
   val pressScaleState =
     animateFloatAsState(
-      targetValue = if (isPressed) 0.92f else 1f,
-      animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
+      targetValue = if (isPressed) AppMotion.PressScale else 1f,
+      animationSpec = AppMotion.PressSpring,
       label = "dock_press",
     )
 
@@ -814,7 +835,8 @@ private fun DockTabItem(
           indication = ripple(color = AccentSilver),
           onClick = onClick,
         )
-        .padding(horizontal = if (selected) 18.dp else 16.dp),
+        // Constant padding prevents an abrupt width snap while the label expands/collapses
+        .padding(horizontal = 16.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     AnimatedMenuTabIcon(
@@ -828,14 +850,14 @@ private fun DockTabItem(
       visible = selected,
       enter =
         expandHorizontally(
-          animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+          animationSpec = AppMotion.SizeEnterTween,
           expandFrom = Alignment.Start,
-        ) + fadeIn(tween(durationMillis = 160)),
+        ) + fadeIn(AppMotion.enterTween()),
       exit =
         shrinkHorizontally(
-          animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+          animationSpec = AppMotion.SizeExitTween,
           shrinkTowards = Alignment.Start,
-        ) + fadeOut(tween(durationMillis = 100)),
+        ) + fadeOut(AppMotion.exitTween()),
     ) {
       Row(verticalAlignment = Alignment.CenterVertically) {
         Spacer(modifier = Modifier.width(8.dp))
@@ -851,8 +873,8 @@ private fun DockTabItem(
 }
 
 /**
- * Simple, elegant per-icon motion read strictly in draw/graphicsLayer phase
- * so icons run at full display refresh rate with zero per-frame recompositions.
+ * Balanced, proportional per-icon motion read strictly in graphicsLayer/draw phase
+ * so every tab icon scales and breathes harmoniously at full refresh rate.
  */
 @Composable
 fun AnimatedMenuTabIcon(
@@ -865,63 +887,29 @@ fun AnimatedMenuTabIcon(
 ) {
   val selectScaleState =
     animateFloatAsState(
-      targetValue = if (selected) 1.08f else 1f,
-      animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+      targetValue = if (selected) AppMotion.ActiveIconScale else 1f,
+      animationSpec = AppMotion.enterTween(),
       label = "tab_icon_scale",
-    )
-
-  val bookTiltState =
-    animateFloatAsState(
-      targetValue = if (selected && tab == AppTab.BOOKS) 0f else if (tab == AppTab.BOOKS) -5f else 0f,
-      animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
-      label = "book_tilt",
-    )
-
-  val folderLiftState =
-    animateFloatAsState(
-      targetValue = if (selected && tab == AppTab.FOLDERS) -1.5f else 0f,
-      animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-      label = "folder_lift",
     )
 
   val isActiveFavorites = selected && tab == AppTab.FAVORITES
   val shimmerTransition =
     if (isActiveFavorites) rememberInfiniteTransition(label = "star_shimmer") else null
 
-  val starPulseScaleState =
+  val starBreathState =
     shimmerTransition?.animateFloat(
-      initialValue = 0.96f,
-      targetValue = 1.12f,
+      initialValue = 0f,
+      targetValue = 1f,
       animationSpec =
         infiniteRepeatable(
-          animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
+          animation = tween(durationMillis = AppMotion.DurationAmbient, easing = AppMotion.AmbientEase),
           repeatMode = RepeatMode.Reverse,
         ),
-      label = "star_pulse_scale",
-    )
-
-  val starGlowAlphaState =
-    shimmerTransition?.animateFloat(
-      initialValue = 0.08f,
-      targetValue = 0.24f,
-      animationSpec =
-        infiniteRepeatable(
-          animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
-          repeatMode = RepeatMode.Reverse,
-        ),
-      label = "star_glow_alpha",
+      label = "star_breath",
     )
 
   Box(
-    modifier =
-      modifier.size(24.dp).drawBehind {
-        if (isActiveFavorites && starGlowAlphaState != null) {
-          drawCircle(
-            color = Color(0xFF0C0C0E).copy(alpha = starGlowAlphaState.value),
-            radius = size.minDimension * 0.56f,
-          )
-        }
-      },
+    modifier = modifier.size(24.dp),
     contentAlignment = Alignment.Center,
   ) {
     Icon(
@@ -930,13 +918,12 @@ fun AnimatedMenuTabIcon(
       tint = tint,
       modifier =
         Modifier.size(20.dp).graphicsLayer {
-          val pulse = if (isActiveFavorites) (starPulseScaleState?.value ?: 1f) else 1f
-          val combinedScale = selectScaleState.value * pulse
+          val breath = if (isActiveFavorites) (starBreathState?.value ?: 0f) else 0f
+          // Subtle, uniform range across all tabs (max ~1.09x on Favorites star)
+          val combinedScale = selectScaleState.value * (1f + breath * 0.03f)
           scaleX = combinedScale
           scaleY = combinedScale
-          rotationZ = bookTiltState.value
-          translationY = folderLiftState.value.dp.toPx()
-          alpha = if (selected) 1f else 0.9f
+          alpha = if (selected) (0.90f + breath * 0.10f) else 0.85f
         },
     )
   }
@@ -962,16 +949,16 @@ fun LeitorNavigationRail(
           tab = AppTab.BOOKS,
           label = stringResource(R.string.nav_books),
           selected = selectedTab == AppTab.BOOKS,
-          selectedIcon = Icons.AutoMirrored.Rounded.MenuBook,
-          unselectedIcon = Icons.Outlined.MenuBook,
+          selectedIcon = AppIcons.MenuBook,
+          unselectedIcon = AppIcons.MenuBookOutlined,
           onClick = { onSelectTab(AppTab.BOOKS) },
         )
         RailTabItem(
           tab = AppTab.FOLDERS,
           label = stringResource(R.string.nav_folders),
           selected = selectedTab == AppTab.FOLDERS,
-          selectedIcon = Icons.Rounded.Folder,
-          unselectedIcon = Icons.Outlined.Folder,
+          selectedIcon = AppIcons.Folder,
+          unselectedIcon = AppIcons.FolderOutlined,
           onClick = { onSelectTab(AppTab.FOLDERS) },
         )
         RailTabItem(
@@ -979,7 +966,7 @@ fun LeitorNavigationRail(
           label = stringResource(R.string.nav_favorites),
           selected = selectedTab == AppTab.FAVORITES,
           selectedIcon = Icons.Rounded.Star,
-          unselectedIcon = Icons.Outlined.StarOutline,
+          unselectedIcon = AppIcons.StarOutline,
           onClick = { onSelectTab(AppTab.FAVORITES) },
         )
       }

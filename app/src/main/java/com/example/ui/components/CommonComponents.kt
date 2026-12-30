@@ -29,15 +29,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.StarOutline
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -384,7 +379,7 @@ fun CoverThumbnail(
       }
       else -> {
         Icon(
-          imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+          imageVector = AppIcons.MenuBook,
           contentDescription = contentDescription,
           tint = TextMuted,
           modifier = Modifier.size(32.dp),
@@ -496,7 +491,7 @@ fun BookGridCard(
             contentAlignment = Alignment.Center,
           ) {
             Icon(
-              imageVector = if (book.isFavorite) Icons.Rounded.Star else Icons.Outlined.StarOutline,
+              imageVector = if (book.isFavorite) Icons.Rounded.Star else AppIcons.StarOutline,
               contentDescription =
                 stringResource(
                   if (book.isFavorite) R.string.action_favorite_remove
@@ -673,7 +668,7 @@ fun BookListCard(
       }
       IconButton(onClick = onToggleFavorite) {
         Icon(
-          imageVector = if (book.isFavorite) Icons.Rounded.Star else Icons.Outlined.StarOutline,
+          imageVector = if (book.isFavorite) Icons.Rounded.Star else AppIcons.StarOutline,
           contentDescription =
             stringResource(
               if (book.isFavorite) R.string.action_favorite_remove
@@ -741,7 +736,7 @@ private fun BookOverflowMenu(
     DropdownMenuItem(
       text = { Text(stringResource(R.string.action_open), color = TextPrimary) },
       leadingIcon = {
-        Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, tint = AccentWhite)
+        Icon(AppIcons.MenuBook, contentDescription = null, tint = AccentWhite)
       },
       onClick = onOpen,
     )
@@ -756,7 +751,7 @@ private fun BookOverflowMenu(
       },
       leadingIcon = {
         Icon(
-          if (isFavorite) Icons.Rounded.Star else Icons.Outlined.StarOutline,
+          if (isFavorite) Icons.Rounded.Star else AppIcons.StarOutline,
           contentDescription = null,
           tint = AccentSilver,
         )
@@ -773,14 +768,14 @@ private fun BookOverflowMenu(
     DropdownMenuItem(
       text = { Text(stringResource(R.string.action_blacklist), color = TextPrimary) },
       leadingIcon = {
-        Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = AccentSilver)
+        Icon(AppIcons.VisibilityOff, contentDescription = null, tint = AccentSilver)
       },
       onClick = onBlacklist,
     )
     DropdownMenuItem(
       text = { Text(stringResource(R.string.action_remove), color = ErrorTone) },
       leadingIcon = {
-        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = ErrorTone)
+        Icon(AppIcons.DeleteOutline, contentDescription = null, tint = ErrorTone)
       },
       onClick = onRemove,
     )
@@ -813,7 +808,7 @@ fun FolderCard(
         contentAlignment = Alignment.Center,
       ) {
         Icon(
-          imageVector = Icons.Rounded.Folder,
+          imageVector = AppIcons.Folder,
           contentDescription = null,
           tint = AccentWhite,
           modifier = Modifier.size(24.dp),
@@ -842,7 +837,7 @@ fun FolderCard(
       }
       IconButton(onClick = onRemove) {
         Icon(
-          imageVector = Icons.Rounded.DeleteOutline,
+          imageVector = AppIcons.DeleteOutline,
           contentDescription = stringResource(R.string.action_remove),
           tint = TextSecondary,
           modifier = Modifier.size(20.dp),

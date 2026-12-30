@@ -22,6 +22,25 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
+  androidResources {
+    localeFilters += listOf("pt", "pt-rBR", "pt-rPT")
+  }
+
+  packaging {
+    resources {
+      excludes +=
+        listOf(
+          "META-INF/AL2.0",
+          "META-INF/LGPL2.1",
+          "META-INF/DEPENDENCIES",
+          "META-INF/*.version",
+          "META-INF/LICENSE*",
+          "META-INF/NOTICE*",
+          "META-INF/androidx/**/LICENSE.txt",
+        )
+    }
+  }
+
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
   // and updating Android apps in AI Studio.
   signingConfigs {
@@ -43,7 +62,8 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -92,7 +112,8 @@ dependencies {
   // implementation(libs.androidx.camera.lifecycle)
   // implementation(libs.androidx.camera.view)
   implementation(libs.androidx.compose.material.icons.core)
-  implementation(libs.androidx.compose.material.icons.extended)
+  // Replaced by lightweight AppIcons.kt (32 used vector icons) to cut ~44 MB of uncompressed DEX.
+  // implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)

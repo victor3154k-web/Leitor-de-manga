@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -41,14 +43,8 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
-import androidx.compose.material.icons.automirrored.rounded.NavigateNext
-import androidx.compose.material.icons.outlined.StarOutline
-import androidx.compose.material.icons.rounded.BrokenImage
-import androidx.compose.material.icons.rounded.Fullscreen
-import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Tune
+import com.example.ui.components.AppIcons
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -104,6 +100,7 @@ import com.example.ui.FormatUtils
 import com.example.ui.ReaderState
 import com.example.ui.theme.AccentSilver
 import com.example.ui.theme.AccentWhite
+import com.example.ui.theme.AppMotion
 import com.example.ui.theme.BorderStrong
 import com.example.ui.theme.PureBlack
 import com.example.ui.theme.ReaderGrayBackground
@@ -446,8 +443,16 @@ fun ReaderScreen(
     // Floating monochrome top pill bar
     AnimatedVisibility(
       visible = !isFullscreen,
-      enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
-      exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+      enter =
+        slideInVertically(
+          animationSpec = AppMotion.SlideEnterTween,
+          initialOffsetY = { -it },
+        ) + fadeIn(AppMotion.enterTween(AppMotion.DurationEmphasis)),
+      exit =
+        slideOutVertically(
+          animationSpec = AppMotion.SlideExitTween,
+          targetOffsetY = { -it },
+        ) + fadeOut(AppMotion.exitTween(AppMotion.DurationStandard)),
       modifier = Modifier.align(Alignment.TopCenter),
     ) {
       Box(
@@ -489,7 +494,7 @@ fun ReaderScreen(
               modifier = Modifier.testTag("reader_mode_button"),
             ) {
               Icon(
-                imageVector = Icons.Rounded.Tune,
+                imageVector = AppIcons.Tune,
                 contentDescription = stringResource(R.string.reader_mode_action),
                 tint = AccentWhite,
               )
@@ -500,7 +505,7 @@ fun ReaderScreen(
             ) {
               Icon(
                 imageVector =
-                  if (reader.isFavorite) Icons.Rounded.Star else Icons.Outlined.StarOutline,
+                  if (reader.isFavorite) Icons.Rounded.Star else AppIcons.StarOutline,
                 contentDescription =
                   stringResource(
                     if (reader.isFavorite) R.string.action_favorite_remove
@@ -517,8 +522,16 @@ fun ReaderScreen(
     // Floating monochrome bottom control dock
     AnimatedVisibility(
       visible = !isFullscreen,
-      enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-      exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+      enter =
+        slideInVertically(
+          animationSpec = AppMotion.SlideEnterTween,
+          initialOffsetY = { it },
+        ) + fadeIn(AppMotion.enterTween(AppMotion.DurationEmphasis)),
+      exit =
+        slideOutVertically(
+          animationSpec = AppMotion.SlideExitTween,
+          targetOffsetY = { it },
+        ) + fadeOut(AppMotion.exitTween(AppMotion.DurationStandard)),
       modifier = Modifier.align(Alignment.BottomCenter),
     ) {
       Box(
@@ -555,7 +568,7 @@ fun ReaderScreen(
               modifier = Modifier.testTag("reader_prev_button"),
             ) {
               Icon(
-                imageVector = Icons.AutoMirrored.Rounded.NavigateBefore,
+                imageVector = AppIcons.NavigateBefore,
                 contentDescription = stringResource(R.string.reader_prev_page),
                 tint = if (currentLogicalPage > 0) TextPrimary else TextSecondary.copy(alpha = 0.35f),
                 modifier = Modifier.size(25.dp),
@@ -614,7 +627,7 @@ fun ReaderScreen(
               modifier = Modifier.testTag("reader_next_button"),
             ) {
               Icon(
-                imageVector = Icons.AutoMirrored.Rounded.NavigateNext,
+                imageVector = AppIcons.NavigateNext,
                 contentDescription = stringResource(R.string.reader_next_page),
                 tint =
                   if (currentLogicalPage < maxPageIndex) TextPrimary
@@ -629,7 +642,7 @@ fun ReaderScreen(
             ) {
               Icon(
                 imageVector =
-                  if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                  if (isFullscreen) AppIcons.FullscreenExit else AppIcons.Fullscreen,
                 contentDescription =
                   stringResource(
                     if (isFullscreen) R.string.reader_fullscreen_exit
@@ -801,27 +814,30 @@ private fun ZoomableBookPage(
   errorMessageProvider: (ZipError) -> String,
 ) {
   val loadState = rememberPageUiState(session, pageIndex, errorMessageProvider)
-  var scale by remember(pageIndex) { mutableFloatStateOf(1f) }
-  var offset by remember(pageIndex) { mutableStateOf(Offset.Zero) }
+  val scaleAnim = remember(pageIndex) { Animatable(1f) }
+  val offsetAnim = remember(pageIndex) { Animatable(Offset.Zero, Offset.VectorConverter) }
+  val scope = rememberCoroutineScope()
   val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
   Box(
     modifier =
       Modifier.fillMaxSize()
-        .pointerInput(tapEdgesEnabled, isRtl, scale) {
+        .pointerInput(tapEdgesEnabled, isRtl, pageIndex) {
           detectTapGestures(
             onDoubleTap = {
-              if (scale > 1.05f) {
-                scale = 1f
-                offset = Offset.Zero
-              } else {
-                scale = 2.25f
+              scope.launch {
+                if (scaleAnim.value > 1.05f) {
+                  launch { scaleAnim.animateTo(1f, AppMotion.enterTween(AppMotion.DurationEmphasis)) }
+                  launch { offsetAnim.animateTo(Offset.Zero, AppMotion.enterTween(AppMotion.DurationEmphasis)) }
+                } else {
+                  launch { scaleAnim.animateTo(2.25f, AppMotion.enterTween(AppMotion.DurationEmphasis)) }
+                }
               }
             },
             onTap = { tapOffset ->
               val width = size.width.toFloat().coerceAtLeast(1f)
               val fraction = tapOffset.x / width
-              if (!tapEdgesEnabled || scale > 1.05f) {
+              if (!tapEdgesEnabled || scaleAnim.value > 1.05f) {
                 onTapCenter()
               } else {
                 when {
@@ -838,23 +854,26 @@ private fun ZoomableBookPage(
             do {
               val event = awaitPointerEvent()
               val pressedCount = event.changes.count { it.pressed }
-              if (pressedCount >= 2 || scale > 1.01f) {
+              if (pressedCount >= 2 || scaleAnim.value > 1.01f) {
                 val zoom = event.calculateZoom()
                 val pan = event.calculatePan()
-                if (zoom != 1f || scale > 1.01f) {
-                  val newScale = (scale * zoom).coerceIn(1f, 4f)
-                  if (newScale > 1.01f) {
-                    val maxOffsetX = (size.width * (newScale - 1f)) / 2f
-                    val maxOffsetY = (size.height * (newScale - 1f)) / 2f
-                    offset =
+                if (zoom != 1f || scaleAnim.value > 1.01f) {
+                  val newScale = (scaleAnim.value * zoom).coerceIn(1f, 4f)
+                  val newOffset =
+                    if (newScale > 1.01f) {
+                      val maxOffsetX = (size.width * (newScale - 1f)) / 2f
+                      val maxOffsetY = (size.height * (newScale - 1f)) / 2f
                       Offset(
-                        x = (offset.x + pan.x).coerceIn(-maxOffsetX, maxOffsetX),
-                        y = (offset.y + pan.y).coerceIn(-maxOffsetY, maxOffsetY),
+                        x = (offsetAnim.value.x + pan.x).coerceIn(-maxOffsetX, maxOffsetX),
+                        y = (offsetAnim.value.y + pan.y).coerceIn(-maxOffsetY, maxOffsetY),
                       )
-                  } else {
-                    offset = Offset.Zero
+                    } else {
+                      Offset.Zero
+                    }
+                  scope.launch {
+                    scaleAnim.snapTo(newScale)
+                    offsetAnim.snapTo(newOffset)
                   }
-                  scale = newScale
                   event.changes.forEach { it.consume() }
                 }
               }
@@ -890,10 +909,12 @@ private fun ZoomableBookPage(
           contentScale = contentScaleForFitMode(imageFitMode),
           modifier =
             Modifier.fillMaxSize().graphicsLayer {
-              scaleX = scale
-              scaleY = scale
-              translationX = offset.x
-              translationY = offset.y
+              val s = scaleAnim.value
+              val o = offsetAnim.value
+              scaleX = s
+              scaleY = s
+              translationX = o.x
+              translationY = o.y
             },
         )
       }
@@ -919,7 +940,7 @@ private fun PageErrorCard(message: String, modifier: Modifier = Modifier) {
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       Icon(
-        imageVector = Icons.Rounded.BrokenImage,
+        imageVector = AppIcons.BrokenImage,
         contentDescription = null,
         tint = AccentSilver,
         modifier = Modifier.size(34.dp),

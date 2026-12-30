@@ -16,13 +16,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CropFree
-import androidx.compose.material.icons.rounded.FitScreen
-import androidx.compose.material.icons.rounded.Height
-import androidx.compose.material.icons.rounded.ViewAgenda
-import androidx.compose.material.icons.rounded.WidthFull
+import com.example.ui.components.AppIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -113,17 +108,17 @@ fun ReaderModeBottomSheet(
             ReadingMode.HORIZONTAL_SINGLE,
             R.string.reading_mode_horizontal,
             R.string.reading_mode_horizontal_desc,
-          ) to Icons.Rounded.CropFree,
+          ) to AppIcons.CropFree,
           Triple(
             ReadingMode.VERTICAL_CONTINUOUS,
             R.string.reading_mode_vertical,
             R.string.reading_mode_vertical_desc,
-          ) to Icons.Rounded.ViewAgenda,
+          ) to AppIcons.ViewAgenda,
           Triple(
             ReadingMode.DOUBLE_PAGE,
             R.string.reading_mode_double,
             R.string.reading_mode_double_desc,
-          ) to Icons.AutoMirrored.Rounded.MenuBook,
+          ) to AppIcons.MenuBook,
         )
 
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -195,21 +190,21 @@ fun ReaderModeBottomSheet(
       ) {
         FitOptionChip(
           label = stringResource(R.string.fit_mode_screen),
-          icon = Icons.Rounded.FitScreen,
+          icon = AppIcons.FitScreen,
           selected = imageFitMode == ImageFitMode.FIT_SCREEN,
           onClick = { onSelectFitMode(ImageFitMode.FIT_SCREEN) },
           modifier = Modifier.weight(1f).testTag("fit_mode_screen"),
         )
         FitOptionChip(
           label = stringResource(R.string.fit_mode_width),
-          icon = Icons.Rounded.WidthFull,
+          icon = AppIcons.WidthFull,
           selected = imageFitMode == ImageFitMode.FIT_WIDTH,
           onClick = { onSelectFitMode(ImageFitMode.FIT_WIDTH) },
           modifier = Modifier.weight(1f).testTag("fit_mode_width"),
         )
         FitOptionChip(
           label = stringResource(R.string.fit_mode_height),
-          icon = Icons.Rounded.Height,
+          icon = AppIcons.Height,
           selected = imageFitMode == ImageFitMode.FIT_HEIGHT,
           onClick = { onSelectFitMode(ImageFitMode.FIT_HEIGHT) },
           modifier = Modifier.weight(1f).testTag("fit_mode_height"),

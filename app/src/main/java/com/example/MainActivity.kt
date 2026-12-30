@@ -13,7 +13,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -34,9 +33,9 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
+import com.example.ui.components.AppIcons
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
@@ -82,6 +81,7 @@ import com.example.ui.screens.LeitorNavigationRail
 import com.example.ui.screens.LibraryHeader
 import com.example.ui.screens.ReaderScreen
 import com.example.ui.theme.AccentWhite
+import com.example.ui.theme.AppMotion
 import com.example.ui.theme.BorderStrong
 import com.example.ui.theme.LeitorZipTheme
 import com.example.ui.theme.ObsidianBg
@@ -307,7 +307,7 @@ private fun LeitorZipApp(viewModel: LibraryViewModel) {
 
                 Crossfade(
                   targetState = state.currentTab,
-                  animationSpec = tween(durationMillis = 140),
+                  animationSpec = AppMotion.enterTween(),
                   label = "tab_crossfade",
                   modifier = Modifier.weight(1f),
                 ) { activeTab ->
@@ -331,7 +331,7 @@ private fun LeitorZipApp(viewModel: LibraryViewModel) {
                           else stringResource(R.string.empty_books_desc),
                         emptyIcon =
                           if (state.searchQuery.isNotBlank()) Icons.Rounded.Search
-                          else Icons.AutoMirrored.Rounded.MenuBook,
+                          else AppIcons.MenuBook,
                         primaryButtonText =
                           if (state.searchQuery.isBlank()) stringResource(R.string.action_open_file_full)
                           else null,
@@ -348,6 +348,7 @@ private fun LeitorZipApp(viewModel: LibraryViewModel) {
                         onShowInfo = { viewModel.setInfoBook(it) },
                         onBlacklistBook = viewModel::addToBlacklist,
                         onRemoveBook = viewModel::removeBook,
+                        isInitialLoading = state.isInitialLoading,
                         gridState = booksGridState,
                         listState = booksListState,
                         modifier = Modifier.fillMaxSize(),
@@ -391,10 +392,8 @@ private fun LeitorZipApp(viewModel: LibraryViewModel) {
                         emptyIcon =
                           if (state.searchQuery.isNotBlank()) Icons.Rounded.Search
                           else Icons.Rounded.Star,
-                        primaryButtonText =
-                          if (state.searchQuery.isBlank()) stringResource(R.string.action_open_file_full)
-                          else null,
-                        onPrimaryClick = if (state.searchQuery.isBlank()) launchOpenFile else null,
+                        primaryButtonText = null,
+                        onPrimaryClick = null,
                         secondaryButtonText = null,
                         onSecondaryClick = null,
                         onOpenBook = viewModel::openBook,
@@ -402,6 +401,7 @@ private fun LeitorZipApp(viewModel: LibraryViewModel) {
                         onShowInfo = { viewModel.setInfoBook(it) },
                         onBlacklistBook = viewModel::addToBlacklist,
                         onRemoveBook = viewModel::removeBook,
+                        isInitialLoading = state.isInitialLoading,
                         gridState = favGridState,
                         listState = favListState,
                         modifier = Modifier.fillMaxSize(),

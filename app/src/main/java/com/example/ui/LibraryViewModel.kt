@@ -36,6 +36,7 @@ import com.example.ui.components.CoverBitmapCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -45,6 +46,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -82,6 +84,7 @@ data class LibraryUiState(
   val blacklist: List<BlacklistEntity> = emptyList(),
   val settings: AppSettings = AppSettings(),
   val hasAllFilesAccess: Boolean = false,
+  val isInitialLoading: Boolean = true,
   val isBusy: Boolean = false,
   val busyMessage: String? = null,
   val isRefreshing: Boolean = false,
@@ -117,11 +120,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
   private val repository =
     LibraryRepository(database.libraryDao(), settingsStore, zipRepository, passwordManager)
 
+  private val initialHasAllFiles = hasAllFilesPermission(application)
   private val _currentTab = MutableStateFlow(AppTab.BOOKS)
   private val _selectedFolder = MutableStateFlow<FolderEntity?>(null)
   private val _isSearchActive = MutableStateFlow(false)
   private val _searchQuery = MutableStateFlow("")
-  private val _hasAllFilesAccess = MutableStateFlow(hasAllFilesPermission(application))
+  private val _hasAllFilesAccess = MutableStateFlow(initialHasAllFiles)
   private val _isBusy = MutableStateFlow(false)
   private val _busyMessage = MutableStateFlow<String?>(null)
   private val _isRefreshing = MutableStateFlow(false)
@@ -163,15 +167,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
   private val _launchPublicTreePickerEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
   val launchPublicTreePickerEvents: SharedFlow<Unit> = _launchPublicTreePickerEvents.asSharedFlow()
 
+  // Single query on the `books` table; favorites & history are derived in memory on Default dispatcher
+  // so cold start executes 3 SQLite queries instead of 5 and emits atomically in one frame.
   private val baseDataFlow =
     combine(
       repository.allBooks,
-      repository.favoriteBooks,
-      repository.historyBooks,
       repository.allFolders,
       repository.settings,
-    ) { allBooks, favs, history, folders, settings ->
-      BaseLibraryData(allBooks, favs, history, folders, settings)
+    ) { allBooks, folders, settings ->
+      BaseLibraryData(allBooks, folders, settings)
     }
 
   private val sortedLibraryFlow =
@@ -194,20 +198,21 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
           null
         }
 
-      val sortedFavs = sortBooks(data.favBooks, data.settings.sortOption)
       val filteredFavs =
-        if (query.isEmpty()) sortedFavs
-        else sortedFavs.filter { it.displayName.contains(query, ignoreCase = true) }
+        filteredBooks.filter { it.isFavorite }
+
+      val historyList =
+        data.allBooks
+          .filter { it.lastOpenedAt > 0L }
+          .sortedByDescending { it.lastOpenedAt }
+          .take(50)
 
       val currentFolder = selectedFolder?.let { sel ->
         data.folders.firstOrNull { it.uri == sel.uri }
       }
       val folderList =
         if (currentFolder != null) {
-          val raw = data.allBooks.filter { it.folderUri == currentFolder.uri }
-          val sorted = sortBooks(raw, data.settings.sortOption)
-          if (query.isEmpty()) sorted
-          else sorted.filter { it.displayName.contains(query, ignoreCase = true) }
+          filteredBooks.filter { it.folderUri == currentFolder.uri }
         } else {
           emptyList()
         }
@@ -217,10 +222,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         filteredBooks = filteredBooks,
         continueReadingBook = continueBook,
         filteredFavorites = filteredFavs,
+        historyBooks = historyList,
         currentFolder = currentFolder,
         folderBooks = folderList,
       )
-    }
+    }.flowOn(Dispatchers.Default)
 
   private val navAndFilterFlow =
     combine(
@@ -279,11 +285,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         continueReadingBook = sorted.continueReadingBook,
         favoriteBooks = sorted.filteredFavorites,
         folderBooks = sorted.folderBooks,
-        historyBooks = sorted.data.historyBooks,
+        historyBooks = sorted.historyBooks,
         folders = sorted.data.folders,
         blacklist = pwdMeta.blacklist,
         settings = sorted.data.settings,
         hasAllFilesAccess = nav.hasAllFilesAccess,
+        isInitialLoading = false,
         isBusy = ovA.isBusy,
         busyMessage = ovA.busyMessage,
         isRefreshing = ovA.isRefreshing,
@@ -305,13 +312,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }.stateIn(
       scope = viewModelScope,
       started = SharingStarted.WhileSubscribed(5000),
-      initialValue = LibraryUiState(hasAllFilesAccess = hasAllFilesPermission(application)),
+      initialValue = LibraryUiState(hasAllFilesAccess = initialHasAllFiles, isInitialLoading = true),
     )
 
   init {
+    // Defer non-critical orphaned temp cleanup so cold start renders and decodes visible covers first.
+    // Keystore decryption, password status, and cache size walk run lazily when Settings opens.
     viewModelScope.launch {
+      delay(2_500L)
       repository.cleanupTempZipCache()
-      refreshCacheAndPasswords()
     }
     viewModelScope.launch {
       repository.allBooks.collect { list ->
@@ -876,9 +885,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
   }
 
   private suspend fun refreshCacheAndPasswords() {
-    _cacheSizeBytes.value = repository.getCacheSizeBytes()
-    _savedPasswords.value = repository.getSavedPasswords()
-    _passwordStatus.value = repository.getPasswordStatus()
+    val sizeBytes = repository.getCacheSizeBytes()
+    val pwdSnapshot = repository.getPasswordSnapshot()
+    _cacheSizeBytes.value = sizeBytes
+    _savedPasswords.value = pwdSnapshot.entries
+    _passwordStatus.value = pwdSnapshot.status
   }
 
   private fun emitSnackbar(message: String) {
@@ -929,8 +940,6 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
   private data class BaseLibraryData(
     val allBooks: List<BookEntity>,
-    val favBooks: List<BookEntity>,
-    val historyBooks: List<BookEntity>,
     val folders: List<FolderEntity>,
     val settings: AppSettings,
   )
@@ -940,6 +949,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     val filteredBooks: List<BookEntity>,
     val continueReadingBook: BookEntity?,
     val filteredFavorites: List<BookEntity>,
+    val historyBooks: List<BookEntity>,
     val currentFolder: FolderEntity?,
     val folderBooks: List<BookEntity>,
   )

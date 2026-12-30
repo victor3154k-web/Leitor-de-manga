@@ -20,14 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.FileDownload
-import androidx.compose.material.icons.rounded.FileUpload
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -118,7 +111,7 @@ fun PasswordManagementSection(
     ModeOptionCard(
       title = stringResource(R.string.pwd_mode_public),
       description = stringResource(R.string.pwd_mode_public_desc),
-      icon = Icons.Rounded.LockOpen,
+      icon = AppIcons.LockOpen,
       selected = status.mode == PasswordStorageMode.PUBLIC_FILE,
       badge = stringResource(R.string.pwd_public_badge),
       onClick = {
@@ -147,7 +140,7 @@ fun PasswordManagementSection(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Icon(
-              imageVector = Icons.Rounded.FolderOpen,
+              imageVector = AppIcons.FolderOpen,
               contentDescription = null,
               tint = AccentSilver,
               modifier = Modifier.size(18.dp),
@@ -224,7 +217,7 @@ fun PasswordManagementSection(
         Column(modifier = Modifier.padding(12.dp)) {
           Row(verticalAlignment = Alignment.Top) {
             Icon(
-              imageVector = Icons.Rounded.WarningAmber,
+              imageVector = AppIcons.WarningAmber,
               contentDescription = null,
               tint = ErrorTone,
               modifier = Modifier.size(18.dp).padding(top = 2.dp),
@@ -306,7 +299,7 @@ fun PasswordManagementSection(
         modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("pwd_import_button"),
       ) {
         Icon(
-          imageVector = Icons.Rounded.FileUpload,
+          imageVector = AppIcons.FileUpload,
           contentDescription = null,
           tint = AccentWhite,
           modifier = Modifier.size(18.dp),
@@ -327,7 +320,7 @@ fun PasswordManagementSection(
         modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("pwd_export_button"),
       ) {
         Icon(
-          imageVector = Icons.Rounded.FileDownload,
+          imageVector = AppIcons.FileDownload,
           contentDescription = null,
           tint = if (savedPasswords.isNotEmpty()) AccentWhite else TextMuted,
           modifier = Modifier.size(18.dp),
@@ -357,7 +350,7 @@ fun PasswordManagementSection(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Icon(
-            imageVector = Icons.Rounded.Key,
+            imageVector = AppIcons.Key,
             contentDescription = null,
             tint = TextMuted,
             modifier = Modifier.size(18.dp),
@@ -384,7 +377,7 @@ fun PasswordManagementSection(
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Icon(
-                imageVector = Icons.Rounded.Key,
+                imageVector = AppIcons.Key,
                 contentDescription = null,
                 tint = AccentSilver,
                 modifier = Modifier.size(16.dp),
@@ -406,7 +399,7 @@ fun PasswordManagementSection(
               }
               IconButton(onClick = { onRemovePassword(entry) }) {
                 Icon(
-                  imageVector = Icons.Rounded.DeleteOutline,
+                  imageVector = AppIcons.DeleteOutline,
                   contentDescription = stringResource(R.string.action_remove),
                   tint = TextSecondary,
                   modifier = Modifier.size(18.dp),
@@ -518,7 +511,7 @@ fun PublicPlaintextConfirmDialog(
     shape = RoundedCornerShape(22.dp),
     icon = {
       Icon(
-        imageVector = Icons.Rounded.WarningAmber,
+        imageVector = AppIcons.WarningAmber,
         contentDescription = null,
         tint = ErrorTone,
         modifier = Modifier.size(30.dp),
@@ -821,7 +814,7 @@ fun ExportPasswordsConfirmDialog(
     shape = RoundedCornerShape(22.dp),
     icon = {
       Icon(
-        imageVector = Icons.Rounded.WarningAmber,
+        imageVector = AppIcons.WarningAmber,
         contentDescription = null,
         tint = ErrorTone,
         modifier = Modifier.size(28.dp),

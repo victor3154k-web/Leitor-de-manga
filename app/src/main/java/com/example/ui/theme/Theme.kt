@@ -4,7 +4,7 @@ import android.app.Activity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
@@ -43,7 +43,7 @@ private val LeitorMonochromeColorScheme =
 fun LeitorZipTheme(content: @Composable () -> Unit) {
   val view = LocalView.current
   if (!view.isInEditMode) {
-    SideEffect {
+    LaunchedEffect(view) {
       val window = (view.context as? Activity)?.window
       if (window != null) {
         val controller = WindowCompat.getInsetsController(window, view)

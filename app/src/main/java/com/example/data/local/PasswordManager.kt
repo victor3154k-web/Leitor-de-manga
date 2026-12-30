@@ -21,6 +21,11 @@ data class PasswordStoreStatus(
   val warningMessage: String? = null,
 )
 
+data class PasswordStoreSnapshot(
+  val entries: List<SavedPasswordEntry>,
+  val status: PasswordStoreStatus,
+)
+
 /**
  * Coordinates password storage across:
  * 1. Protected mode (default): encrypted at rest via Android Keystore AES-256-GCM.
@@ -50,26 +55,85 @@ class PasswordManager(
   @Volatile var lastWarningMessage: String? = null
     private set
 
-  suspend fun getStatus(): PasswordStoreStatus =
-    withContext(Dispatchers.IO) {
-      val settings = settingsStore.settingsFlow.first()
-      val entries = getAllEntries()
-      val legacyCount = if (settings.legacyMigrationDismissed) 0 else countLegacyEntries()
-      PasswordStoreStatus(
-        mode = settings.passwordStorageMode,
-        entryCount = entries.size,
-        publicTreeUri = settings.publicPasswordTreeUri,
-        publicFileName = settings.publicPasswordFileName,
-        legacyFileCount = legacyCount,
-        warningMessage = lastWarningMessage,
-      )
+  private var cachedKey: String? = null
+  private var cachedEntries: List<SavedPasswordEntry>? = null
+
+  private fun cacheKeyFor(
+    mode: PasswordStorageMode,
+    publicTreeUri: String?,
+    publicFileName: String,
+  ): String = "${mode.name}|${publicTreeUri.orEmpty()}|$publicFileName"
+
+  private fun invalidateCache() {
+    cachedKey = null
+    cachedEntries = null
+  }
+
+  private fun readEntriesCached(
+    mode: PasswordStorageMode,
+    publicTreeUri: String?,
+    publicFileName: String,
+  ): List<SavedPasswordEntry> {
+    val key = cacheKeyFor(mode, publicTreeUri, publicFileName)
+    val existing = cachedEntries
+    if (cachedKey == key && existing != null) return existing
+    val loaded = readEntriesForMode(mode, publicTreeUri, publicFileName)
+    if (lastWarningMessage == null) {
+      cachedKey = key
+      cachedEntries = loaded
+    } else {
+      invalidateCache()
     }
+    return loaded
+  }
+
+  suspend fun getSnapshot(): PasswordStoreSnapshot =
+    withContext(Dispatchers.IO) {
+      mutex.withLock {
+        val settings = settingsStore.settingsFlow.first()
+        val raw =
+          readEntriesCached(
+            settings.passwordStorageMode,
+            settings.publicPasswordTreeUri,
+            settings.publicPasswordFileName,
+          )
+        val entries = raw.asReversed()
+        val legacyCount = if (settings.legacyMigrationDismissed) 0 else countLegacyEntries()
+        PasswordStoreSnapshot(
+          entries = entries,
+          status =
+            PasswordStoreStatus(
+              mode = settings.passwordStorageMode,
+              entryCount = entries.size,
+              publicTreeUri = settings.publicPasswordTreeUri,
+              publicFileName = settings.publicPasswordFileName,
+              legacyFileCount = legacyCount,
+              warningMessage = lastWarningMessage,
+            ),
+        )
+      }
+    }
+
+  suspend fun getStatus(): PasswordStoreStatus = getSnapshot().status
 
   suspend fun getAllEntries(): List<SavedPasswordEntry> =
     withContext(Dispatchers.IO) {
       mutex.withLock {
         val settings = settingsStore.settingsFlow.first()
         readEntriesForMode(settings.passwordStorageMode, settings.publicPasswordTreeUri, settings.publicPasswordFileName)
+          .also { loaded ->
+            if (lastWarningMessage == null) {
+              cachedKey =
+                cacheKeyFor(
+                  settings.passwordStorageMode,
+                  settings.publicPasswordTreeUri,
+                  settings.publicPasswordFileName,
+                )
+              cachedEntries = loaded
+            } else {
+              invalidateCache()
+            }
+          }
           .asReversed()
       }
     }
@@ -79,7 +143,7 @@ class PasswordManager(
       mutex.withLock {
         val settings = settingsStore.settingsFlow.first()
         val entries =
-          readEntriesForMode(
+          readEntriesCached(
             settings.passwordStorageMode,
             settings.publicPasswordTreeUri,
             settings.publicPasswordFileName,
@@ -120,7 +184,7 @@ class PasswordManager(
           settings.publicPasswordTreeUri,
           settings.publicPasswordFileName,
           entries,
-        )
+        ).also { if (it) invalidateCache() }
       }
     }
 
@@ -147,12 +211,14 @@ class PasswordManager(
           }
         }
         if (added > 0) {
-          writeEntriesForMode(
-            settings.passwordStorageMode,
-            settings.publicPasswordTreeUri,
-            settings.publicPasswordFileName,
-            current,
-          )
+          val ok =
+            writeEntriesForMode(
+              settings.passwordStorageMode,
+              settings.publicPasswordTreeUri,
+              settings.publicPasswordFileName,
+              current,
+            )
+          if (ok) invalidateCache()
         }
         added
       }
@@ -174,7 +240,7 @@ class PasswordManager(
           settings.publicPasswordTreeUri,
           settings.publicPasswordFileName,
           filtered,
-        )
+        ).also { if (it) invalidateCache() }
       }
     }
 
@@ -187,11 +253,13 @@ class PasswordManager(
             runCatching {
               if (protectedFile.exists()) protectedFile.delete()
               lastWarningMessage = null
+              invalidateCache()
               true
             }.getOrDefault(false)
           }
           PasswordStorageMode.PUBLIC_FILE -> {
             writePublicFile(settings.publicPasswordTreeUri, settings.publicPasswordFileName, emptyList())
+              .also { if (it) invalidateCache() }
           }
         }
       }
@@ -219,6 +287,7 @@ class PasswordManager(
           }
         }
         val written = writeProtectedInternal(merged)
+        if (written) invalidateCache()
         if (written && deleteLegacyAfter) {
           runCatching { legacyFile.delete() }
         }
@@ -293,6 +362,7 @@ class PasswordManager(
         val recreated = crypto.recreateKey()
         runCatching { if (protectedFile.exists()) protectedFile.delete() }
         lastWarningMessage = null
+        invalidateCache()
         recreated
       }
     }
