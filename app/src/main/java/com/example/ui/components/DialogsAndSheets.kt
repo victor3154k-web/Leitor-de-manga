@@ -75,6 +75,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.local.BlacklistEntity
 import com.example.data.local.BookEntity
 import com.example.data.local.PasswordStoreStatus
 import com.example.data.local.SavedPasswordEntry
@@ -438,6 +439,7 @@ fun SettingsBottomSheet(
   cacheSizeBytes: Long,
   savedPasswords: List<SavedPasswordEntry>,
   passwordStatus: PasswordStoreStatus,
+  blacklist: List<BlacklistEntity>,
   onToggleRtl: (Boolean) -> Unit,
   onToggleTapEdges: (Boolean) -> Unit,
   onToggleKeepScreenOn: (Boolean) -> Unit,
@@ -453,6 +455,8 @@ fun SettingsBottomSheet(
   onRescanAll: () -> Unit,
   onRemovePassword: (SavedPasswordEntry) -> Unit,
   onClearPasswords: () -> Unit,
+  onRestoreFromBlacklist: (BlacklistEntity) -> Unit,
+  onClearBlacklist: () -> Unit,
   onClearCaches: () -> Unit,
   onDismiss: () -> Unit,
 ) {
@@ -535,6 +539,17 @@ fun SettingsBottomSheet(
         onRequestExportPasswords = onRequestExportPasswords,
         onRemovePassword = onRemovePassword,
         onClearPasswords = onClearPasswords,
+      )
+
+      HorizontalDivider(
+        modifier = Modifier.padding(vertical = 14.dp),
+        color = BorderHairline,
+      )
+
+      BlacklistSettingsSection(
+        entries = blacklist,
+        onRestore = onRestoreFromBlacklist,
+        onClearAll = onClearBlacklist,
       )
 
       HorizontalDivider(

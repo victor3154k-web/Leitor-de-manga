@@ -12,6 +12,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +30,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
@@ -295,93 +299,114 @@ private fun LeitorZipApp(viewModel: LibraryViewModel) {
                   onToggleView = viewModel::toggleGridView,
                 )
 
-                when (state.currentTab) {
-                  AppTab.BOOKS -> {
-                    BooksCollectionContent(
-                      books = state.books,
-                      isGridView = state.settings.isGridView,
-                      columnsCount = gridColumns,
-                      isRefreshing = state.isRefreshing,
-                      scanProgress = state.scanProgress,
-                      onCancelScan = viewModel::cancelScan,
-                      continueReadingBook = state.continueReadingBook,
-                      showLimitedAccessBanner = !state.hasAllFilesAccess && state.books.isNotEmpty(),
-                      onGrantAccessClick = { viewModel.setFolderPermissionDialogVisible(true) },
-                      emptyTitle =
-                        if (state.searchQuery.isNotBlank()) stringResource(R.string.empty_search_title)
-                        else stringResource(R.string.empty_books_title),
-                      emptyDesc =
-                        if (state.searchQuery.isNotBlank()) stringResource(R.string.empty_search_desc)
-                        else stringResource(R.string.empty_books_desc),
-                      emptyIcon =
-                        if (state.searchQuery.isNotBlank()) Icons.Rounded.Search
-                        else Icons.AutoMirrored.Rounded.MenuBook,
-                      primaryButtonText =
-                        if (state.searchQuery.isBlank()) stringResource(R.string.action_open_file_full)
-                        else null,
-                      onPrimaryClick = if (state.searchQuery.isBlank()) launchOpenFile else null,
-                      secondaryButtonText =
-                        if (state.searchQuery.isBlank()) stringResource(R.string.action_scan_zips)
-                        else null,
-                      onSecondaryClick =
-                        if (state.searchQuery.isBlank()) {
-                          { viewModel.requestScanOrPermission(forceRegenerateCovers = false) }
-                        } else null,
-                      onOpenBook = viewModel::openBook,
-                      onToggleFavorite = viewModel::toggleFavorite,
-                      onShowInfo = { viewModel.setInfoBook(it) },
-                      onRemoveBook = viewModel::removeBook,
-                      modifier = Modifier.weight(1f),
-                    )
-                  }
+                val booksGridState = rememberLazyGridState()
+                val booksListState = rememberLazyListState()
+                val foldersListState = rememberLazyListState()
+                val favGridState = rememberLazyGridState()
+                val favListState = rememberLazyListState()
 
-                  AppTab.FOLDERS -> {
-                    FoldersTabContent(
-                      state = state,
-                      gridColumns = gridColumns,
-                      onOpenFolder = viewModel::openFolder,
-                      onCloseFolder = viewModel::closeFolderDetail,
-                      onRemoveFolder = viewModel::removeFolder,
-                      onRequestFolderPermission = { viewModel.setFolderPermissionDialogVisible(true) },
-                      onCancelScan = viewModel::cancelScan,
-                      onOpenFile = launchOpenFile,
-                      onOpenBook = viewModel::openBook,
-                      onToggleFavorite = viewModel::toggleFavorite,
-                      onShowInfo = { viewModel.setInfoBook(it) },
-                      onRemoveBook = viewModel::removeBook,
-                      modifier = Modifier.weight(1f),
-                    )
-                  }
+                Crossfade(
+                  targetState = state.currentTab,
+                  animationSpec = tween(durationMillis = 140),
+                  label = "tab_crossfade",
+                  modifier = Modifier.weight(1f),
+                ) { activeTab ->
+                  when (activeTab) {
+                    AppTab.BOOKS -> {
+                      BooksCollectionContent(
+                        books = state.books,
+                        isGridView = state.settings.isGridView,
+                        columnsCount = gridColumns,
+                        isRefreshing = state.isRefreshing,
+                        scanProgress = state.scanProgress,
+                        onCancelScan = viewModel::cancelScan,
+                        continueReadingBook = state.continueReadingBook,
+                        showLimitedAccessBanner = !state.hasAllFilesAccess && state.books.isNotEmpty(),
+                        onGrantAccessClick = { viewModel.setFolderPermissionDialogVisible(true) },
+                        emptyTitle =
+                          if (state.searchQuery.isNotBlank()) stringResource(R.string.empty_search_title)
+                          else stringResource(R.string.empty_books_title),
+                        emptyDesc =
+                          if (state.searchQuery.isNotBlank()) stringResource(R.string.empty_search_desc)
+                          else stringResource(R.string.empty_books_desc),
+                        emptyIcon =
+                          if (state.searchQuery.isNotBlank()) Icons.Rounded.Search
+                          else Icons.AutoMirrored.Rounded.MenuBook,
+                        primaryButtonText =
+                          if (state.searchQuery.isBlank()) stringResource(R.string.action_open_file_full)
+                          else null,
+                        onPrimaryClick = if (state.searchQuery.isBlank()) launchOpenFile else null,
+                        secondaryButtonText =
+                          if (state.searchQuery.isBlank()) stringResource(R.string.action_scan_zips)
+                          else null,
+                        onSecondaryClick =
+                          if (state.searchQuery.isBlank()) {
+                            { viewModel.requestScanOrPermission(forceRegenerateCovers = false) }
+                          } else null,
+                        onOpenBook = viewModel::openBook,
+                        onToggleFavorite = viewModel::toggleFavorite,
+                        onShowInfo = { viewModel.setInfoBook(it) },
+                        onBlacklistBook = viewModel::addToBlacklist,
+                        onRemoveBook = viewModel::removeBook,
+                        gridState = booksGridState,
+                        listState = booksListState,
+                        modifier = Modifier.fillMaxSize(),
+                      )
+                    }
 
-                  AppTab.FAVORITES -> {
-                    BooksCollectionContent(
-                      books = state.favoriteBooks,
-                      isGridView = state.settings.isGridView,
-                      columnsCount = gridColumns,
-                      isRefreshing = state.isRefreshing,
-                      scanProgress = state.scanProgress,
-                      onCancelScan = viewModel::cancelScan,
-                      emptyTitle =
-                        if (state.searchQuery.isNotBlank()) stringResource(R.string.empty_search_title)
-                        else stringResource(R.string.empty_favorites_title),
-                      emptyDesc =
-                        if (state.searchQuery.isNotBlank()) stringResource(R.string.empty_search_desc)
-                        else stringResource(R.string.empty_favorites_desc),
-                      emptyIcon =
-                        if (state.searchQuery.isNotBlank()) Icons.Rounded.Search
-                        else Icons.Rounded.Star,
-                      primaryButtonText =
-                        if (state.searchQuery.isBlank()) stringResource(R.string.action_open_file_full)
-                        else null,
-                      onPrimaryClick = if (state.searchQuery.isBlank()) launchOpenFile else null,
-                      secondaryButtonText = null,
-                      onSecondaryClick = null,
-                      onOpenBook = viewModel::openBook,
-                      onToggleFavorite = viewModel::toggleFavorite,
-                      onShowInfo = { viewModel.setInfoBook(it) },
-                      onRemoveBook = viewModel::removeBook,
-                      modifier = Modifier.weight(1f),
-                    )
+                    AppTab.FOLDERS -> {
+                      FoldersTabContent(
+                        state = state,
+                        gridColumns = gridColumns,
+                        onOpenFolder = viewModel::openFolder,
+                        onCloseFolder = viewModel::closeFolderDetail,
+                        onRemoveFolder = viewModel::removeFolder,
+                        onRequestFolderPermission = { viewModel.setFolderPermissionDialogVisible(true) },
+                        onCancelScan = viewModel::cancelScan,
+                        onOpenFile = launchOpenFile,
+                        onOpenBook = viewModel::openBook,
+                        onToggleFavorite = viewModel::toggleFavorite,
+                        onShowInfo = { viewModel.setInfoBook(it) },
+                        onBlacklistBook = viewModel::addToBlacklist,
+                        onRemoveBook = viewModel::removeBook,
+                        foldersListState = foldersListState,
+                        modifier = Modifier.fillMaxSize(),
+                      )
+                    }
+
+                    AppTab.FAVORITES -> {
+                      BooksCollectionContent(
+                        books = state.favoriteBooks,
+                        isGridView = state.settings.isGridView,
+                        columnsCount = gridColumns,
+                        isRefreshing = state.isRefreshing,
+                        scanProgress = state.scanProgress,
+                        onCancelScan = viewModel::cancelScan,
+                        emptyTitle =
+                          if (state.searchQuery.isNotBlank()) stringResource(R.string.empty_search_title)
+                          else stringResource(R.string.empty_favorites_title),
+                        emptyDesc =
+                          if (state.searchQuery.isNotBlank()) stringResource(R.string.empty_search_desc)
+                          else stringResource(R.string.empty_favorites_desc),
+                        emptyIcon =
+                          if (state.searchQuery.isNotBlank()) Icons.Rounded.Search
+                          else Icons.Rounded.Star,
+                        primaryButtonText =
+                          if (state.searchQuery.isBlank()) stringResource(R.string.action_open_file_full)
+                          else null,
+                        onPrimaryClick = if (state.searchQuery.isBlank()) launchOpenFile else null,
+                        secondaryButtonText = null,
+                        onSecondaryClick = null,
+                        onOpenBook = viewModel::openBook,
+                        onToggleFavorite = viewModel::toggleFavorite,
+                        onShowInfo = { viewModel.setInfoBook(it) },
+                        onBlacklistBook = viewModel::addToBlacklist,
+                        onRemoveBook = viewModel::removeBook,
+                        gridState = favGridState,
+                        listState = favListState,
+                        modifier = Modifier.fillMaxSize(),
+                      )
+                    }
                   }
                 }
               }
@@ -461,6 +486,7 @@ private fun LeitorZipApp(viewModel: LibraryViewModel) {
       cacheSizeBytes = state.cacheSizeBytes,
       savedPasswords = state.savedPasswords,
       passwordStatus = state.passwordStatus,
+      blacklist = state.blacklist,
       onToggleRtl = viewModel::updateReadingDirection,
       onToggleTapEdges = viewModel::updateTapEdges,
       onToggleKeepScreenOn = viewModel::updateKeepScreenOn,
@@ -476,6 +502,8 @@ private fun LeitorZipApp(viewModel: LibraryViewModel) {
       onRescanAll = { viewModel.refreshLibrary(forceRegenerateCovers = true) },
       onRemovePassword = viewModel::removeSavedPassword,
       onClearPasswords = viewModel::clearSavedPasswords,
+      onRestoreFromBlacklist = viewModel::removeFromBlacklist,
+      onClearBlacklist = viewModel::clearBlacklist,
       onClearCaches = viewModel::clearCaches,
       onDismiss = { viewModel.setSettingsSheetVisible(false) },
     )

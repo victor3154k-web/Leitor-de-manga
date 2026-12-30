@@ -12,6 +12,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.example.data.local.BlacklistEntity
 import com.example.data.local.BookEntity
 import com.example.data.local.FolderEntity
 import com.example.data.local.LibraryDatabase
@@ -31,6 +32,7 @@ import com.example.data.repository.ScanProgress
 import com.example.data.zip.OpenZipResult
 import com.example.data.zip.ZipBookSession
 import com.example.data.zip.ZipRepository
+import com.example.ui.components.CoverBitmapCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,6 +44,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -75,6 +79,7 @@ data class LibraryUiState(
   val folderBooks: List<BookEntity> = emptyList(),
   val historyBooks: List<BookEntity> = emptyList(),
   val folders: List<FolderEntity> = emptyList(),
+  val blacklist: List<BlacklistEntity> = emptyList(),
   val settings: AppSettings = AppSettings(),
   val hasAllFilesAccess: Boolean = false,
   val isBusy: Boolean = false,
@@ -169,15 +174,62 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
       BaseLibraryData(allBooks, favs, history, folders, settings)
     }
 
+  private val sortedLibraryFlow =
+    combine(
+      baseDataFlow,
+      _searchQuery.map { it.trim() }.distinctUntilChanged(),
+      _selectedFolder,
+    ) { data, query, selectedFolder ->
+      val sortedBooks = sortBooks(data.allBooks, data.settings.sortOption)
+      val filteredBooks =
+        if (query.isEmpty()) sortedBooks
+        else sortedBooks.filter { it.displayName.contains(query, ignoreCase = true) }
+
+      val continueBook =
+        if (query.isEmpty()) {
+          data.allBooks
+            .filter { it.lastOpenedAt > 0L && it.pageCount > 0 && it.lastPageIndex < it.pageCount - 1 }
+            .maxByOrNull { it.lastOpenedAt }
+        } else {
+          null
+        }
+
+      val sortedFavs = sortBooks(data.favBooks, data.settings.sortOption)
+      val filteredFavs =
+        if (query.isEmpty()) sortedFavs
+        else sortedFavs.filter { it.displayName.contains(query, ignoreCase = true) }
+
+      val currentFolder = selectedFolder?.let { sel ->
+        data.folders.firstOrNull { it.uri == sel.uri }
+      }
+      val folderList =
+        if (currentFolder != null) {
+          val raw = data.allBooks.filter { it.folderUri == currentFolder.uri }
+          val sorted = sortBooks(raw, data.settings.sortOption)
+          if (query.isEmpty()) sorted
+          else sorted.filter { it.displayName.contains(query, ignoreCase = true) }
+        } else {
+          emptyList()
+        }
+
+      SortedLibraryData(
+        data = data,
+        filteredBooks = filteredBooks,
+        continueReadingBook = continueBook,
+        filteredFavorites = filteredFavs,
+        currentFolder = currentFolder,
+        folderBooks = folderList,
+      )
+    }
+
   private val navAndFilterFlow =
     combine(
       _currentTab,
-      _selectedFolder,
       _isSearchActive,
       _searchQuery,
       _hasAllFilesAccess,
-    ) { tab, folder, searchActive, query, hasAccess ->
-      NavFilterState(tab, folder, searchActive, query, hasAccess)
+    ) { tab, searchActive, query, hasAccess ->
+      NavFilterState(tab, searchActive, query, hasAccess)
     }
 
   private val overlayFlow =
@@ -206,59 +258,31 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
   private val passwordMetaFlow =
-    combine(_savedPasswords, _passwordStatus, _importPreview) { list, status, preview ->
-      PasswordMeta(list, status, preview)
+    combine(_savedPasswords, _passwordStatus, _importPreview, repository.blacklist) { list, status, preview, blacklist ->
+      PasswordAndBlacklistMeta(list, status, preview, blacklist)
     }
 
   val uiState: StateFlow<LibraryUiState> =
     combine(
-      baseDataFlow,
+      sortedLibraryFlow,
       navAndFilterFlow,
       overlayFlow,
       sheetAndDialogFlow,
       passwordMetaFlow,
-    ) { data, nav, ovA, ovB, pwdMeta ->
-      val query = nav.searchQuery.trim()
-      val sortedBooks = sortBooks(data.allBooks, data.settings.sortOption)
-      val filteredBooks =
-        if (query.isEmpty()) sortedBooks
-        else sortedBooks.filter { it.displayName.contains(query, ignoreCase = true) }
-
-      val continueBook =
-        data.allBooks
-          .filter { it.lastOpenedAt > 0L && it.pageCount > 0 && it.lastPageIndex < it.pageCount - 1 }
-          .maxByOrNull { it.lastOpenedAt }
-
-      val sortedFavs = sortBooks(data.favBooks, data.settings.sortOption)
-      val filteredFavs =
-        if (query.isEmpty()) sortedFavs
-        else sortedFavs.filter { it.displayName.contains(query, ignoreCase = true) }
-
-      val currentFolder = nav.selectedFolder?.let { sel ->
-        data.folders.firstOrNull { it.uri == sel.uri }
-      }
-      val folderList =
-        if (currentFolder != null) {
-          val raw = data.allBooks.filter { it.folderUri == currentFolder.uri }
-          val sorted = sortBooks(raw, data.settings.sortOption)
-          if (query.isEmpty()) sorted
-          else sorted.filter { it.displayName.contains(query, ignoreCase = true) }
-        } else {
-          emptyList()
-        }
-
+    ) { sorted, nav, ovA, ovB, pwdMeta ->
       LibraryUiState(
         currentTab = nav.tab,
-        selectedFolder = currentFolder,
+        selectedFolder = sorted.currentFolder,
         isSearchActive = nav.isSearchActive,
         searchQuery = nav.searchQuery,
-        books = filteredBooks,
-        continueReadingBook = if (query.isEmpty()) continueBook else null,
-        favoriteBooks = filteredFavs,
-        folderBooks = folderList,
-        historyBooks = data.historyBooks,
-        folders = data.folders,
-        settings = data.settings,
+        books = sorted.filteredBooks,
+        continueReadingBook = sorted.continueReadingBook,
+        favoriteBooks = sorted.filteredFavorites,
+        folderBooks = sorted.folderBooks,
+        historyBooks = sorted.data.historyBooks,
+        folders = sorted.data.folders,
+        blacklist = pwdMeta.blacklist,
+        settings = sorted.data.settings,
         hasAllFilesAccess = nav.hasAllFilesAccess,
         isBusy = ovA.isBusy,
         busyMessage = ovA.busyMessage,
@@ -306,6 +330,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
   fun onTrimMemory() {
     _activeReader.value?.session?.trimMemory()
+    CoverBitmapCache.trimHalf()
   }
 
   fun selectTab(tab: AppTab) {
@@ -536,6 +561,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
   fun clearCaches() {
     viewModelScope.launch {
+      CoverBitmapCache.evictAll()
       repository.clearAllCaches()
       refreshCacheAndPasswords()
       emitSnackbar(getApplication<Application>().getString(R.string.settings_cache_cleared))
@@ -583,6 +609,31 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
       repository.removeBook(book)
       refreshCacheAndPasswords()
       emitSnackbar(getApplication<Application>().getString(R.string.msg_book_removed))
+    }
+  }
+
+  fun addToBlacklist(book: BookEntity) {
+    val app = getApplication<Application>()
+    viewModelScope.launch {
+      repository.addToBlacklist(book)
+      refreshCacheAndPasswords()
+      emitSnackbar(app.getString(R.string.msg_book_blacklisted, book.displayName))
+    }
+  }
+
+  fun removeFromBlacklist(entry: BlacklistEntity) {
+    val app = getApplication<Application>()
+    viewModelScope.launch {
+      repository.removeFromBlacklist(entry)
+      emitSnackbar(app.getString(R.string.msg_blacklist_restored, entry.displayName))
+    }
+  }
+
+  fun clearBlacklist() {
+    val app = getApplication<Application>()
+    viewModelScope.launch {
+      repository.clearBlacklist()
+      emitSnackbar(app.getString(R.string.msg_blacklist_cleared))
     }
   }
 
@@ -884,9 +935,17 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     val settings: AppSettings,
   )
 
+  private data class SortedLibraryData(
+    val data: BaseLibraryData,
+    val filteredBooks: List<BookEntity>,
+    val continueReadingBook: BookEntity?,
+    val filteredFavorites: List<BookEntity>,
+    val currentFolder: FolderEntity?,
+    val folderBooks: List<BookEntity>,
+  )
+
   private data class NavFilterState(
     val tab: AppTab,
-    val selectedFolder: FolderEntity?,
     val isSearchActive: Boolean,
     val searchQuery: String,
     val hasAllFilesAccess: Boolean,
@@ -920,10 +979,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     val errorMessage: String?,
   )
 
-  private data class PasswordMeta(
+  private data class PasswordAndBlacklistMeta(
     val entries: List<SavedPasswordEntry>,
     val status: PasswordStoreStatus,
     val importPreview: ParsedImportPreview?,
+    val blacklist: List<BlacklistEntity>,
   )
 
   companion object {

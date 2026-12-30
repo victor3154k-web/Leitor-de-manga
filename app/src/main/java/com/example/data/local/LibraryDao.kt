@@ -68,4 +68,19 @@ interface LibraryDao {
 
   @Query("UPDATE books SET folderUri = NULL WHERE folderUri = :folderUri")
   suspend fun detachBooksFromFolder(folderUri: String)
+
+  @Query("SELECT * FROM blacklist ORDER BY addedAt DESC")
+  fun observeBlacklist(): Flow<List<BlacklistEntity>>
+
+  @Query("SELECT * FROM blacklist")
+  suspend fun getBlacklistSnapshot(): List<BlacklistEntity>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertBlacklist(entry: BlacklistEntity)
+
+  @Query("DELETE FROM blacklist WHERE uri = :uri")
+  suspend fun deleteBlacklist(uri: String)
+
+  @Query("DELETE FROM blacklist")
+  suspend fun clearBlacklist()
 }

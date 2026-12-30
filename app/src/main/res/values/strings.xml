@@ -229,4 +229,17 @@
     <string name="msg_folder_removed">Pasta removida da lista.</string>
     <string name="msg_library_refreshed">Biblioteca atualizada.</string>
     <string name="msg_history_cleared">Histórico limpo.</string>
+
+    <!-- Blacklist -->
+    <string name="action_blacklist">Ocultar (Blacklist)</string>
+    <string name="action_blacklist_restore">Restaurar</string>
+    <string name="settings_section_blacklist">Blacklist (arquivos ocultos)</string>
+    <string name="settings_blacklist_hint">Arquivos na blacklist ficam ocultos da lista principal, pastas e favoritos mesmo ao atualizar ou varrer o dispositivo. Ao restaurar, eles voltam a aparecer na próxima varredura.</string>
+    <string name="settings_blacklist_empty">Nenhum arquivo na blacklist.</string>
+    <string name="settings_blacklist_count_one">1 arquivo oculto</string>
+    <string name="settings_blacklist_count_many">%1$d arquivos ocultos</string>
+    <string name="settings_blacklist_clear">Limpar blacklist</string>
+    <string name="msg_book_blacklisted">“%1$s” foi adicionado à blacklist.</string>
+    <string name="msg_blacklist_restored">“%1$s” foi removido da blacklist.</string>
+    <string name="msg_blacklist_cleared">Blacklist limpa.</string>
 </resources>

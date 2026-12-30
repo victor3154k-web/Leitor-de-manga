@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import android.graphics.Bitmap
 import android.net.Uri
+import com.example.data.local.BlacklistEntity
 import com.example.data.local.BookEntity
 import com.example.data.local.FolderEntity
 import com.example.data.local.LibraryDao
@@ -44,6 +45,7 @@ class LibraryRepository(
   val favoriteBooks: Flow<List<BookEntity>> = dao.observeFavoriteBooks()
   val historyBooks: Flow<List<BookEntity>> = dao.observeHistoryBooks()
   val allFolders: Flow<List<FolderEntity>> = dao.observeAllFolders()
+  val blacklist: Flow<List<BlacklistEntity>> = dao.observeBlacklist()
   val settings: Flow<AppSettings> = settingsStore.settingsFlow
 
   suspend fun cleanupTempZipCache() = zipRepository.cleanupTempZipCache()
@@ -177,6 +179,36 @@ class LibraryRepository(
     dao.deleteBook(book.uri)
   }
 
+  suspend fun addToBlacklist(book: BookEntity) {
+    dao.upsertBlacklist(
+      BlacklistEntity(
+        uri = book.uri,
+        displayName = book.displayName,
+        contentSignature = book.contentSignature,
+        fileSizeBytes = book.fileSizeBytes,
+        addedAt = System.currentTimeMillis(),
+      )
+    )
+    book.coverPath?.let { path -> runCatching { File(path).delete() } }
+    dao.deleteBook(book.uri)
+    book.folderUri?.let { folderUri ->
+      val remaining = dao.getBooksInFolderSnapshot(folderUri).size
+      if (remaining == 0) {
+        dao.deleteFolder(folderUri)
+      } else {
+        dao.updateFolderStats(folderUri, remaining, System.currentTimeMillis())
+      }
+    }
+  }
+
+  suspend fun removeFromBlacklist(entry: BlacklistEntity) {
+    dao.deleteBlacklist(entry.uri)
+  }
+
+  suspend fun clearBlacklist() {
+    dao.clearBlacklist()
+  }
+
   suspend fun clearHistory() {
     dao.clearHistory()
   }
@@ -189,6 +221,7 @@ class LibraryRepository(
     var totalFound = 0
     var totalThumbs = 0
     val now = System.currentTimeMillis()
+    val blacklisted = dao.getBlacklistSnapshot()
 
     if (hasAllFilesAccess) {
       val discovered = zipRepository.scanAllDeviceZips()
@@ -196,6 +229,29 @@ class LibraryRepository(
 
       discovered.forEachIndexed { index, entry ->
         coroutineContext.ensureActive()
+        val entryUriStr = entry.uri.toString()
+        val entrySig =
+          ZipRepository.computeContentSignature(
+            ZipRepository.cleanBookTitle(entry.displayName),
+            entry.fileSizeBytes,
+            entry.lastModified,
+          )
+        val existingBook = dao.getBookByUri(entryUriStr)
+        if (
+          isBlacklisted(
+            uriStr = entryUriStr,
+            signature = existingBook?.contentSignature ?: entrySig,
+            sizeBytes = entry.fileSizeBytes,
+            entries = blacklisted,
+          )
+        ) {
+          if (existingBook != null) {
+            existingBook.coverPath?.let { path -> runCatching { File(path).delete() } }
+            dao.deleteBook(existingBook.uri)
+          }
+          return@forEachIndexed
+        }
+
         onProgress?.invoke(
           ScanProgress(
             current = index + 1,
@@ -204,8 +260,6 @@ class LibraryRepository(
           )
         )
 
-        val entryUriStr = entry.uri.toString()
-        val existingBook = dao.getBookByUri(entryUriStr)
         val existingCoverValid =
           existingBook?.coverPath?.let { path -> File(path).let { it.exists() && it.length() > 0L } }
             ?: false
@@ -320,6 +374,18 @@ class LibraryRepository(
       coroutineContext.ensureActive()
       val uri = Uri.parse(book.uri)
       val fileMeta = zipRepository.queryFileMeta(uri)
+      if (
+        isBlacklisted(
+          uriStr = book.uri,
+          signature = book.contentSignature,
+          sizeBytes = fileMeta?.sizeBytes ?: book.fileSizeBytes,
+          entries = blacklisted,
+        )
+      ) {
+        book.coverPath?.let { path -> runCatching { File(path).delete() } }
+        dao.deleteBook(book.uri)
+        return@forEachIndexed
+      }
       val coverValid =
         book.coverPath?.let { path -> File(path).let { it.exists() && it.length() > 0L } } ?: false
       val unchanged =
@@ -392,4 +458,22 @@ class LibraryRepository(
     settingsStore.setPasswordStorageMode(mode)
   suspend fun setPublicPasswordLocation(treeUri: String?, fileName: String) =
     settingsStore.setPublicPasswordLocation(treeUri, fileName)
+
+  companion object {
+    fun isBlacklisted(
+      uriStr: String,
+      signature: String?,
+      sizeBytes: Long,
+      entries: List<BlacklistEntity>,
+    ): Boolean {
+      if (entries.isEmpty()) return false
+      return entries.any { entry ->
+        entry.uri == uriStr ||
+          (!signature.isNullOrBlank() &&
+            sizeBytes > 0L &&
+            entry.contentSignature == signature &&
+            entry.fileSizeBytes == sizeBytes)
+      }
+    }
+  }
 }

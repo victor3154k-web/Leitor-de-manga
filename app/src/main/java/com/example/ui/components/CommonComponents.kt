@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -58,7 +59,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -90,6 +92,11 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private val CardBottomScrimBrush =
+  Brush.verticalGradient(
+    colors = listOf(Color.Transparent, Color(0xB3000000)),
+  )
+
 @Composable
 fun ActionPillButton(
   text: String,
@@ -99,23 +106,21 @@ fun ActionPillButton(
   emphasized: Boolean = false,
   isSpinning: Boolean = false,
 ) {
-  val rotation =
+  val rotationState =
     if (isSpinning) {
       val transition = rememberInfiniteTransition(label = "pill_spin")
-      val angle by
-        transition.animateFloat(
-          initialValue = 0f,
-          targetValue = 360f,
-          animationSpec =
-            infiniteRepeatable(
-              animation = tween(durationMillis = 850, easing = LinearEasing),
-              repeatMode = RepeatMode.Restart,
-            ),
-          label = "pill_angle",
-        )
-      angle
+      transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec =
+          infiniteRepeatable(
+            animation = tween(durationMillis = 850, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+          ),
+        label = "pill_angle",
+      )
     } else {
-      0f
+      null
     }
 
   val containerColor = if (emphasized) AccentWhite else SurfaceCard
@@ -138,7 +143,10 @@ fun ActionPillButton(
         imageVector = icon,
         contentDescription = null,
         tint = if (emphasized) TextOnAccent else AccentSilver,
-        modifier = Modifier.size(18.dp).rotate(rotation),
+        modifier =
+          Modifier.size(18.dp).graphicsLayer {
+            rotationZ = rotationState?.value ?: 0f
+          },
       )
       Text(
         text = text,
@@ -161,23 +169,21 @@ fun ActionIconPillButton(
   modifier: Modifier = Modifier,
   isSpinning: Boolean = false,
 ) {
-  val rotation =
+  val rotationState =
     if (isSpinning) {
       val transition = rememberInfiniteTransition(label = "refresh_spin")
-      val angle by
-        transition.animateFloat(
-          initialValue = 0f,
-          targetValue = 360f,
-          animationSpec =
-            infiniteRepeatable(
-              animation = tween(durationMillis = 850, easing = LinearEasing),
-              repeatMode = RepeatMode.Restart,
-            ),
-          label = "refresh_angle",
-        )
-      angle
+      transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec =
+          infiniteRepeatable(
+            animation = tween(durationMillis = 850, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+          ),
+        label = "refresh_angle",
+      )
     } else {
-      0f
+      null
     }
 
   Surface(
@@ -192,7 +198,10 @@ fun ActionIconPillButton(
         imageVector = icon,
         contentDescription = contentDescription,
         tint = if (isSpinning) AccentWhite else AccentSilver,
-        modifier = Modifier.size(21.dp).rotate(rotation),
+        modifier =
+          Modifier.size(21.dp).graphicsLayer {
+            rotationZ = rotationState?.value ?: 0f
+          },
       )
     }
   }
@@ -327,24 +336,20 @@ fun CoverThumbnail(
   contentDescription: String,
   modifier: Modifier = Modifier,
 ) {
-  val bitmap by
-    produceState<Bitmap?>(initialValue = null, coverPath) {
+  val cachedInitial = remember(coverPath) {
+    if (coverPath.isNullOrBlank()) null else CoverBitmapCache.get(coverPath)
+  }
+  val imageBitmap by
+    produceState<ImageBitmap?>(initialValue = cachedInitial, coverPath) {
       if (coverPath.isNullOrBlank()) {
         value = null
       } else {
-        value =
-          withContext(Dispatchers.IO) {
-            try {
-              val file = File(coverPath)
-              if (file.exists() && file.length() > 0L) {
-                BitmapFactory.decodeFile(coverPath)
-              } else {
-                null
-              }
-            } catch (_: Exception) {
-              null
-            }
-          }
+        val hit = CoverBitmapCache.get(coverPath)
+        if (hit != null) {
+          value = hit
+        } else {
+          value = withContext(Dispatchers.IO) { CoverBitmapCache.decodeAndPut(coverPath) }
+        }
       }
     }
 
@@ -353,9 +358,9 @@ fun CoverThumbnail(
     contentAlignment = Alignment.Center,
   ) {
     when {
-      bitmap != null -> {
+      imageBitmap != null -> {
         Image(
-          bitmap = bitmap!!.asImageBitmap(),
+          bitmap = imageBitmap!!,
           contentDescription = contentDescription,
           contentScale = ContentScale.Crop,
           modifier = Modifier.fillMaxSize(),
@@ -395,6 +400,7 @@ fun BookGridCard(
   onClick: () -> Unit,
   onToggleFavorite: () -> Unit,
   onShowInfo: () -> Unit,
+  onBlacklist: () -> Unit,
   onRemove: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -433,11 +439,7 @@ fun BookGridCard(
             Modifier.align(Alignment.BottomCenter)
               .fillMaxWidth()
               .height(44.dp)
-              .background(
-                Brush.verticalGradient(
-                  colors = listOf(Color.Transparent, Color(0xB3000000)),
-                )
-              ),
+              .background(CardBottomScrimBrush),
         )
 
         if (book.isEncrypted) {
@@ -570,6 +572,10 @@ fun BookGridCard(
               menuExpanded = false
               onShowInfo()
             },
+            onBlacklist = {
+              menuExpanded = false
+              onBlacklist()
+            },
             onRemove = {
               menuExpanded = false
               onRemove()
@@ -587,6 +593,7 @@ fun BookListCard(
   onClick: () -> Unit,
   onToggleFavorite: () -> Unit,
   onShowInfo: () -> Unit,
+  onBlacklist: () -> Unit,
   onRemove: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -701,6 +708,10 @@ fun BookListCard(
             menuExpanded = false
             onShowInfo()
           },
+          onBlacklist = {
+            menuExpanded = false
+            onBlacklist()
+          },
           onRemove = {
             menuExpanded = false
             onRemove()
@@ -719,6 +730,7 @@ private fun BookOverflowMenu(
   onOpen: () -> Unit,
   onToggleFavorite: () -> Unit,
   onShowInfo: () -> Unit,
+  onBlacklist: () -> Unit,
   onRemove: () -> Unit,
 ) {
   DropdownMenu(
@@ -757,6 +769,13 @@ private fun BookOverflowMenu(
         Icon(Icons.Outlined.Info, contentDescription = null, tint = TextSecondary)
       },
       onClick = onShowInfo,
+    )
+    DropdownMenuItem(
+      text = { Text(stringResource(R.string.action_blacklist), color = TextPrimary) },
+      leadingIcon = {
+        Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = AccentSilver)
+      },
+      onClick = onBlacklist,
     )
     DropdownMenuItem(
       text = { Text(stringResource(R.string.action_remove), color = ErrorTone) },

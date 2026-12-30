@@ -8,8 +8,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-  entities = [BookEntity::class, FolderEntity::class],
-  version = 2,
+  entities = [BookEntity::class, FolderEntity::class, BlacklistEntity::class],
+  version = 3,
   exportSchema = false,
 )
 abstract class LibraryDatabase : RoomDatabase() {
@@ -27,6 +27,24 @@ abstract class LibraryDatabase : RoomDatabase() {
         }
       }
 
+    val MIGRATION_2_3 =
+      object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `blacklist` (
+              `uri` TEXT NOT NULL,
+              `displayName` TEXT NOT NULL,
+              `contentSignature` TEXT,
+              `fileSizeBytes` INTEGER NOT NULL DEFAULT 0,
+              `addedAt` INTEGER NOT NULL DEFAULT 0,
+              PRIMARY KEY(`uri`)
+            )
+            """.trimIndent()
+          )
+        }
+      }
+
     fun getInstance(context: Context): LibraryDatabase {
       return instance
         ?: synchronized(this) {
@@ -36,7 +54,7 @@ abstract class LibraryDatabase : RoomDatabase() {
                 LibraryDatabase::class.java,
                 "leitor_zip_library.db",
               )
-              .addMigrations(MIGRATION_1_2)
+              .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
               .build()
               .also { instance = it }
         }

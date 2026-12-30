@@ -735,12 +735,13 @@ private fun VerticalWebtoonPage(
     }
     is PageUiState.Loaded -> {
       val bmp = state.bitmap
+      val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
       val ratio = (bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)).coerceIn(0.15f, 6f)
       val scale =
         if (imageFitMode == ImageFitMode.FIT_HEIGHT) ContentScale.FillHeight
         else ContentScale.FillWidth
       Image(
-        bitmap = bmp.asImageBitmap(),
+        bitmap = imageBitmap,
         contentDescription = stringResource(R.string.reader_cd_page, pageIndex + 1, totalPages),
         contentScale = scale,
         modifier = Modifier.fillMaxWidth().aspectRatio(ratio),
@@ -772,8 +773,9 @@ private fun StaticPageSlot(
         )
       }
       is PageUiState.Loaded -> {
+        val imageBitmap = remember(state.bitmap) { state.bitmap.asImageBitmap() }
         Image(
-          bitmap = state.bitmap.asImageBitmap(),
+          bitmap = imageBitmap,
           contentDescription = stringResource(R.string.reader_cd_page, pageIndex + 1, totalPages),
           contentScale = contentScaleForFitMode(imageFitMode),
           modifier = Modifier.fillMaxSize(),
@@ -881,8 +883,9 @@ private fun ZoomableBookPage(
       }
 
       is PageUiState.Loaded -> {
+        val imageBitmap = remember(state.bitmap) { state.bitmap.asImageBitmap() }
         Image(
-          bitmap = state.bitmap.asImageBitmap(),
+          bitmap = imageBitmap,
           contentDescription = stringResource(R.string.reader_cd_page, pageIndex + 1, totalPages),
           contentScale = contentScaleForFitMode(imageFitMode),
           modifier =

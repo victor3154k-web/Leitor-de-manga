@@ -12,15 +12,16 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -43,10 +44,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -87,12 +92,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -173,27 +176,7 @@ fun LibraryHeader(
     }
 
   var settingsSpinTarget by remember { mutableFloatStateOf(0f) }
-  val settingsRotation by
-    animateFloatAsState(
-      targetValue = settingsSpinTarget,
-      animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
-      label = "settings_rotation",
-    )
-
   var historySpinTarget by remember { mutableFloatStateOf(0f) }
-  val historyRotation by
-    animateFloatAsState(
-      targetValue = historySpinTarget,
-      animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
-      label = "history_rotation",
-    )
-
-  val sortScale by
-    animateFloatAsState(
-      targetValue = if (state.showSortSheet) 1.12f else 1f,
-      animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-      label = "sort_scale",
-    )
 
   Column(modifier = modifier.fillMaxWidth().padding(top = 14.dp)) {
     Row(
@@ -249,7 +232,7 @@ fun LibraryHeader(
       HeaderUtilityIcon(
         icon = Icons.Rounded.History,
         contentDescription = stringResource(R.string.action_history),
-        iconRotation = historyRotation,
+        targetRotation = historySpinTarget,
         onClick = {
           historySpinTarget -= 360f
           onOpenHistory()
@@ -260,7 +243,7 @@ fun LibraryHeader(
         icon = Icons.AutoMirrored.Rounded.Sort,
         contentDescription = stringResource(R.string.action_sort),
         active = state.showSortSheet,
-        iconScale = sortScale,
+        targetScale = if (state.showSortSheet) 1.12f else 1f,
         onClick = onOpenSort,
         modifier = Modifier.testTag("header_sort_button"),
       )
@@ -268,7 +251,7 @@ fun LibraryHeader(
         icon = Icons.Rounded.Settings,
         contentDescription = stringResource(R.string.action_settings),
         active = state.showSettingsSheet,
-        iconRotation = settingsRotation,
+        targetRotation = settingsSpinTarget,
         onClick = {
           settingsSpinTarget += 90f
           onOpenSettings()
@@ -340,21 +323,28 @@ private fun HeaderUtilityIcon(
   modifier: Modifier = Modifier,
   active: Boolean = false,
   iconRotation: Float = 0f,
-  iconScale: Float = 1f,
+  targetRotation: Float = iconRotation,
+  targetScale: Float = 1f,
 ) {
   val interactionSource = remember { MutableInteractionSource() }
   val isPressed by interactionSource.collectIsPressedAsState()
-  val pressScale by
+  val pressScaleState =
     animateFloatAsState(
       targetValue = if (isPressed) 0.88f else 1f,
-      animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+      animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
       label = "header_press_scale",
     )
-  val animatedRotation by
+  val animatedRotationState =
     animateFloatAsState(
-      targetValue = iconRotation,
+      targetValue = targetRotation,
       animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
       label = "header_icon_rot",
+    )
+  val animatedScaleState =
+    animateFloatAsState(
+      targetValue = targetScale,
+      animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
+      label = "header_icon_scale",
     )
 
   IconButton(
@@ -365,7 +355,11 @@ private fun HeaderUtilityIcon(
     Box(
       modifier =
         Modifier.size(36.dp)
-          .scale(pressScale)
+          .graphicsLayer {
+            val s = pressScaleState.value
+            scaleX = s
+            scaleY = s
+          }
           .clip(RoundedCornerShape(10.dp))
           .background(if (active) AccentWhite else SurfaceCardSubtle),
       contentAlignment = Alignment.Center,
@@ -377,9 +371,10 @@ private fun HeaderUtilityIcon(
         modifier =
           Modifier.size(20.dp)
             .graphicsLayer {
-              rotationZ = animatedRotation
-              scaleX = iconScale
-              scaleY = iconScale
+              rotationZ = animatedRotationState.value
+              val s = animatedScaleState.value
+              scaleX = s
+              scaleY = s
             },
       )
     }
@@ -532,11 +527,14 @@ fun BooksCollectionContent(
   onOpenBook: (BookEntity) -> Unit,
   onToggleFavorite: (BookEntity) -> Unit,
   onShowInfo: (BookEntity) -> Unit,
+  onBlacklistBook: (BookEntity) -> Unit,
   onRemoveBook: (BookEntity) -> Unit,
   modifier: Modifier = Modifier,
   continueReadingBook: BookEntity? = null,
   showLimitedAccessBanner: Boolean = false,
   onGrantAccessClick: (() -> Unit)? = null,
+  gridState: LazyGridState = rememberLazyGridState(),
+  listState: LazyListState = rememberLazyListState(),
 ) {
   Column(modifier = modifier.fillMaxSize()) {
     ScanProgressBanner(
@@ -577,34 +575,38 @@ fun BooksCollectionContent(
       }
     } else if (isGridView) {
       LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Fixed(columnsCount),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 112.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize(),
       ) {
-        items(books, key = { it.uri }) { book ->
+        items(books, key = { it.uri }, contentType = { "book_grid" }) { book ->
           BookGridCard(
             book = book,
             onClick = { onOpenBook(book) },
             onToggleFavorite = { onToggleFavorite(book) },
             onShowInfo = { onShowInfo(book) },
+            onBlacklist = { onBlacklistBook(book) },
             onRemove = { onRemoveBook(book) },
           )
         }
       }
     } else {
       LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize(),
       ) {
-        items(books, key = { it.uri }) { book ->
+        items(books, key = { it.uri }, contentType = { "book_list" }) { book ->
           BookListCard(
             book = book,
             onClick = { onOpenBook(book) },
             onToggleFavorite = { onToggleFavorite(book) },
             onShowInfo = { onShowInfo(book) },
+            onBlacklist = { onBlacklistBook(book) },
             onRemove = { onRemoveBook(book) },
           )
         }
@@ -626,8 +628,10 @@ fun FoldersTabContent(
   onOpenBook: (BookEntity) -> Unit,
   onToggleFavorite: (BookEntity) -> Unit,
   onShowInfo: (BookEntity) -> Unit,
+  onBlacklistBook: (BookEntity) -> Unit,
   onRemoveBook: (BookEntity) -> Unit,
   modifier: Modifier = Modifier,
+  foldersListState: LazyListState = rememberLazyListState(),
 ) {
   if (state.selectedFolder != null) {
     BackHandler(onBack = onCloseFolder)
@@ -652,6 +656,7 @@ fun FoldersTabContent(
       onOpenBook = onOpenBook,
       onToggleFavorite = onToggleFavorite,
       onShowInfo = onShowInfo,
+      onBlacklistBook = onBlacklistBook,
       onRemoveBook = onRemoveBook,
       modifier = modifier,
     )
@@ -698,11 +703,12 @@ fun FoldersTabContent(
         }
       } else {
         LazyColumn(
+          state = foldersListState,
           contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 112.dp),
           verticalArrangement = Arrangement.spacedBy(10.dp),
           modifier = Modifier.fillMaxSize(),
         ) {
-          items(filteredFolders, key = { it.uri }) { folder ->
+          items(filteredFolders, key = { it.uri }, contentType = { "folder" }) { folder ->
             FolderCard(
               folder = folder,
               onClick = { onOpenFolder(folder) },
@@ -716,7 +722,7 @@ fun FoldersTabContent(
 }
 
 /**
- * Floating monochrome capsule dock with subtle, elegant icon animations.
+ * Floating monochrome capsule dock with smooth GPU-layered icon animations.
  */
 @Composable
 fun LeitorFloatingDock(
@@ -735,7 +741,7 @@ fun LeitorFloatingDock(
       shape = RoundedCornerShape(26.dp),
       color = SurfaceBottomDock,
       border = BorderStroke(1.dp, BorderStrong.copy(alpha = 0.75f)),
-      shadowElevation = 12.dp,
+      shadowElevation = 4.dp,
     ) {
       Row(
         modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
@@ -786,17 +792,21 @@ private fun DockTabItem(
 ) {
   val interactionSource = remember { MutableInteractionSource() }
   val isPressed by interactionSource.collectIsPressedAsState()
-  val pressScale by
+  val pressScaleState =
     animateFloatAsState(
       targetValue = if (isPressed) 0.92f else 1f,
-      animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+      animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
       label = "dock_press",
     )
 
   Row(
     modifier =
       modifier.height(48.dp)
-        .scale(pressScale)
+        .graphicsLayer {
+          val s = pressScaleState.value
+          scaleX = s
+          scaleY = s
+        }
         .clip(RoundedCornerShape(20.dp))
         .background(if (selected) AccentWhite else Color.Transparent)
         .clickable(
@@ -806,7 +816,6 @@ private fun DockTabItem(
         )
         .padding(horizontal = if (selected) 18.dp else 16.dp),
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
     AnimatedMenuTabIcon(
       tab = tab,
@@ -817,24 +826,33 @@ private fun DockTabItem(
     )
     AnimatedVisibility(
       visible = selected,
-      enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.85f),
-      exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.85f),
+      enter =
+        expandHorizontally(
+          animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+          expandFrom = Alignment.Start,
+        ) + fadeIn(tween(durationMillis = 160)),
+      exit =
+        shrinkHorizontally(
+          animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+          shrinkTowards = Alignment.Start,
+        ) + fadeOut(tween(durationMillis = 100)),
     ) {
-      Text(
-        text = label,
-        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-        color = TextOnAccent,
-        maxLines = 1,
-      )
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+          text = label,
+          style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+          color = TextOnAccent,
+          maxLines = 1,
+        )
+      }
     }
   }
 }
 
 /**
- * Simple, elegant per-icon motion:
- * - Favorites: softly shimmering/twinkling star glow when active
- * - Books: gentle open/tilt settle bounce when selected
- * - Folders: subtle soft lift pop when selected
+ * Simple, elegant per-icon motion read strictly in draw/graphicsLayer phase
+ * so icons run at full display refresh rate with zero per-frame recompositions.
  */
 @Composable
 fun AnimatedMenuTabIcon(
@@ -845,93 +863,81 @@ fun AnimatedMenuTabIcon(
   contentDescription: String,
   modifier: Modifier = Modifier,
 ) {
-  val selectScale by
+  val selectScaleState =
     animateFloatAsState(
       targetValue = if (selected) 1.08f else 1f,
       animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
       label = "tab_icon_scale",
     )
 
-  val bookTilt by
+  val bookTiltState =
     animateFloatAsState(
       targetValue = if (selected && tab == AppTab.BOOKS) 0f else if (tab == AppTab.BOOKS) -5f else 0f,
       animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
       label = "book_tilt",
     )
 
-  val shimmerTransition =
-    if (selected && tab == AppTab.FAVORITES) {
-      rememberInfiniteTransition(label = "star_shimmer")
-    } else {
-      null
-    }
-
-  val starPulseScale =
-    shimmerTransition?.animateFloat(
-      initialValue = 0.96f,
-      targetValue = 1.14f,
-      animationSpec =
-        infiniteRepeatable(
-          animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
-          repeatMode = RepeatMode.Reverse,
-        ),
-      label = "star_pulse_scale",
-    )?.value ?: 1f
-
-  val starGlowAlpha =
-    shimmerTransition?.animateFloat(
-      initialValue = 0.14f,
-      targetValue = 0.42f,
-      animationSpec =
-        infiniteRepeatable(
-          animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
-          repeatMode = RepeatMode.Reverse,
-        ),
-      label = "star_glow_alpha",
-    )?.value ?: 0f
-
-  val folderLift by
+  val folderLiftState =
     animateFloatAsState(
       targetValue = if (selected && tab == AppTab.FOLDERS) -1.5f else 0f,
       animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
       label = "folder_lift",
     )
 
+  val isActiveFavorites = selected && tab == AppTab.FAVORITES
+  val shimmerTransition =
+    if (isActiveFavorites) rememberInfiniteTransition(label = "star_shimmer") else null
+
+  val starPulseScaleState =
+    shimmerTransition?.animateFloat(
+      initialValue = 0.96f,
+      targetValue = 1.12f,
+      animationSpec =
+        infiniteRepeatable(
+          animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
+          repeatMode = RepeatMode.Reverse,
+        ),
+      label = "star_pulse_scale",
+    )
+
+  val starGlowAlphaState =
+    shimmerTransition?.animateFloat(
+      initialValue = 0.08f,
+      targetValue = 0.24f,
+      animationSpec =
+        infiniteRepeatable(
+          animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
+          repeatMode = RepeatMode.Reverse,
+        ),
+      label = "star_glow_alpha",
+    )
+
   Box(
-    modifier = modifier.size(24.dp),
+    modifier =
+      modifier.size(24.dp).drawBehind {
+        if (isActiveFavorites && starGlowAlphaState != null) {
+          drawCircle(
+            color = Color(0xFF0C0C0E).copy(alpha = starGlowAlphaState.value),
+            radius = size.minDimension * 0.56f,
+          )
+        }
+      },
     contentAlignment = Alignment.Center,
   ) {
-    if (selected && tab == AppTab.FAVORITES) {
-      Canvas(modifier = Modifier.size(24.dp)) {
-        drawCircle(
-          brush =
-            Brush.radialGradient(
-              colors =
-                listOf(
-                  Color(0xFF0C0C0E).copy(alpha = starGlowAlpha),
-                  Color.Transparent,
-                ),
-            ),
-          radius = size.minDimension * 0.62f,
-        )
-      }
-    }
     Icon(
       imageVector = icon,
       contentDescription = contentDescription,
       tint = tint,
       modifier =
-        Modifier.size(20.dp)
-          .alpha(if (selected) 1f else 0.9f)
-          .graphicsLayer {
-            val combinedScale =
-              if (selected && tab == AppTab.FAVORITES) selectScale * starPulseScale
-              else selectScale
-            scaleX = combinedScale
-            scaleY = combinedScale
-            rotationZ = bookTilt
-            translationY = folderLift.dp.toPx()
-          },
+        Modifier.size(20.dp).graphicsLayer {
+          val pulse = if (isActiveFavorites) (starPulseScaleState?.value ?: 1f) else 1f
+          val combinedScale = selectScaleState.value * pulse
+          scaleX = combinedScale
+          scaleY = combinedScale
+          rotationZ = bookTiltState.value
+          translationY = folderLiftState.value.dp.toPx()
+          alpha = if (selected) 1f else 0.9f
+        },
     )
   }
 }

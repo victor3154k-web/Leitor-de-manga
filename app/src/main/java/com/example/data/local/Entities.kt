@@ -29,3 +29,12 @@ data class FolderEntity(
   val addedAt: Long = System.currentTimeMillis(),
   val lastScannedAt: Long = 0L,
 )
+
+@Entity(tableName = "blacklist")
+data class BlacklistEntity(
+  @PrimaryKey val uri: String,
+  val displayName: String,
+  val contentSignature: String? = null,
+  val fileSizeBytes: Long = 0L,
+  val addedAt: Long = System.currentTimeMillis(),
+)
